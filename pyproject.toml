@@ -1,0 +1,20 @@
+[build-system]
+requires=['setuptools>=61']
+build-backend='setuptools.build_meta'
+
+[project]
+name='nju-graph-algorithms'
+version='1.0.0'
+description='Object-oriented graph algorithms for the NJU course project'
+readme='README.md'
+requires-python='>=3.11'
+dependencies=['networkx==3.6.1']
+
+[project.scripts]
+nju-graph='graphlib_oj.cli:main'
+
+[tool.setuptools.packages.find]
+include=['graphlib_oj*']
+
+[tool.setuptools.package-data]
+graphlib_oj=['examples.json']

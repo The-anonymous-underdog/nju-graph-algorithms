@@ -1,0 +1,173 @@
+from dataclasses import dataclass
+from heapq import heappop,heappush
+
+from .model import DisjointSet,Graph
+
+
+@dataclass
+class Forest:
+    weight: int|float
+    edges: list[int]
+    components: int
+
+
+class SpanningTrees:
+    def __init__(self,graph):
+        graph.require(False)
+        self.graph=graph
+
+    def kruskal(self,maximum=False,buckets=False):
+        g=self.graph
+        edges=g.edges
+        if buckets:
+            if any(type(e.weight) is not int or not 0<=e.weight<=1_000_000 for e in edges):
+                raise ValueError('bucket Kruskal requires small nonnegative integer weights')
+            rows=[[] for _ in range(1+max((e.weight for e in edges),default=0))]
+            for e in edges:
+                rows[e.weight].append(e)
+            ordered=(e for row in (reversed(rows) if maximum else rows) for e in row)
+        else:
+            ordered=sorted(edges,key=lambda e:((-e.weight if maximum else e.weight),e.id))
+        sets=DisjointSet(g.n)
+        result=Forest(0,[],g.n)
+        for e in ordered:
+            if sets.union(e.u,e.v):
+                result.weight+=e.weight
+                result.edges.append(e.id)
+                if sets.count==1:
+                    break
+        result.components=sets.count
+        return result
+
+    def prim(self,maximum=False,dense=False):
+        g=self.graph
+        sign=-1 if maximum else 1
+        seen=[False]*g.n
+        answer=Forest(0,[],0)
+        best=[None]*g.n
+        queue=[]
+
+        def visit(u):
+            seen[u]=True
+            for v,w,eid in g.neighbors(u):
+                if seen[v]:
+                    continue
+                candidate=(sign*w,eid,v)
+                if dense:
+                    if best[v] is None or candidate<best[v]:
+                        best[v]=candidate
+                else:
+                    heappush(queue,candidate)
+
+        for root in range(g.n):
+            if seen[root]:
+                continue
+            answer.components+=1
+            visit(root)
+            while True:
+                if dense:
+                    edge=min((best[v] for v in range(g.n) if not seen[v] and best[v] is not None),
+                             default=None)
+                else:
+                    edge=None
+                    while queue and edge is None:
+                        candidate=heappop(queue)
+                        if not seen[candidate[2]]:
+                            edge=candidate
+                if edge is None:
+                    break
+                w,eid,v=edge
+                answer.weight+=w*sign
+                answer.edges.append(eid)
+                visit(v)
+        return answer
+
+    def second(self,strict=False):
+        g=self.graph
+        mst=self.kruskal()
+        if mst.components>1:
+            raise ValueError('second tree requires a connected graph')
+        edges=g.edges
+        used=set(mst.edges)
+        tree=Graph(g.n,((edges[i].u,edges[i].v,edges[i].weight) for i in mst.edges))
+        index=TreeIndex(tree)
+        best=None
+        for e in edges:
+            if e.id in used or e.u==e.v:
+                continue
+            top=index.largest(e.u,e.v)
+            remove=next((w for w in top if not strict or w<e.weight),None)
+            if remove is not None:
+                candidate=mst.weight+e.weight-remove
+                best=candidate if best is None else min(best,candidate)
+        return {'minimum':mst.weight,'second':best}
+
+
+class TreeIndex:
+    """Binary lifting in a forest, with the two largest distinct path weights."""
+
+    def __init__(self,graph):
+        graph.require(False)
+        n=graph.n
+        sets=DisjointSet(n)
+        for e in graph.edges:
+            if not sets.union(e.u,e.v):
+                raise ValueError('tree index requires a forest')
+        self.graph=graph
+        self.depth=[-1]*n
+        self.root=[-1]*n
+        parents=list(range(n))
+        weights=[()]*n
+        for root in range(n):
+            if self.depth[root]>=0:
+                continue
+            self.depth[root]=0
+            self.root[root]=root
+            stack=[root]
+            while stack:
+                u=stack.pop()
+                for v,w,_ in graph.neighbors(u):
+                    if self.depth[v]<0:
+                        self.depth[v]=self.depth[u]+1
+                        self.root[v]=root
+                        parents[v]=u
+                        weights[v]=(w,)
+                        stack.append(v)
+        self.up=[parents]
+        self.top=[weights]
+        for _ in range(1,max(1,n.bit_length())):
+            p=self.up[-1]
+            w=self.top[-1]
+            self.up.append([p[p[u]] for u in range(n)])
+            self.top.append([self._merge(w[u],w[p[u]]) for u in range(n)])
+
+    @staticmethod
+    def _merge(a,b):
+        return tuple(sorted(set(a+b),reverse=True)[:2])
+
+    def _query(self,u,v):
+        self.graph.vertex(u)
+        self.graph.vertex(v)
+        if self.root[u]!=self.root[v]:
+            return None,()
+        if self.depth[u]<self.depth[v]:
+            u,v=v,u
+        top=()
+        delta=self.depth[u]-self.depth[v]
+        for k in range(len(self.up)):
+            if delta>>k&1:
+                top=self._merge(top,self.top[k][u])
+                u=self.up[k][u]
+        if u==v:
+            return u,top
+        for k in reversed(range(len(self.up))):
+            if self.up[k][u]!=self.up[k][v]:
+                top=self._merge(top,self._merge(self.top[k][u],self.top[k][v]))
+                u,v=self.up[k][u],self.up[k][v]
+        return self.up[0][u],self._merge(top,self._merge(self.top[0][u],self.top[0][v]))
+
+    def lca(self,u,v):
+        return self._query(u,v)[0]
+
+    def largest(self,u,v):
+        return self._query(u,v)[1]
