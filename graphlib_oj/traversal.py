@@ -1,14 +1,13 @@
 from collections import deque
-from dataclasses import dataclass
 
 from .model import Graph,integer
 
 
-@dataclass
 class SearchResult:
-    order: list[int]
-    distance: list[int|None]
-    parent: list[int|None]
+    def __init__(self,order,distance,parent):
+        self.order=order
+        self.distance=distance
+        self.parent=parent
 
     def path_to(self,target):
         if type(target) is not int or not 0<=target<len(self.parent):
@@ -177,14 +176,14 @@ class Traversal:
         return True
 
 
-@dataclass
 class LowLinkResult:
-    articulation: list[int]
-    bridges: list[int]
-    blocks: list[list[int]]
-    block_edges: list[list[int]]
-    edge_components: list[list[int]]
-    orientation: list[tuple[int,int]]|None
+    def __init__(self,articulation,bridges,blocks,block_edges,edge_components,orientation):
+        self.articulation=articulation
+        self.bridges=bridges
+        self.blocks=blocks
+        self.block_edges=block_edges
+        self.edge_components=edge_components
+        self.orientation=orientation
 
 
 class Connectivity(Traversal):

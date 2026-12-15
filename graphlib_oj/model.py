@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from math import isfinite
 
 
@@ -14,12 +13,28 @@ def weight(value):
     return value
 
 
-@dataclass(frozen=True,slots=True)
 class Edge:
-    id: int
-    u: int
-    v: int
-    weight: int|float=1
+    def __init__(self,id,u,v,weight=1):
+        self._id=id
+        self._u=u
+        self._v=v
+        self._weight=weight
+
+    @property
+    def id(self):
+        return self._id
+
+    @property
+    def u(self):
+        return self._u
+
+    @property
+    def v(self):
+        return self._v
+
+    @property
+    def weight(self):
+        return self._weight
 
 
 class Graph:

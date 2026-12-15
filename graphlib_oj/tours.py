@@ -1,5 +1,3 @@
-from dataclasses import dataclass
-from functools import lru_cache
 from math import inf
 
 from .flow import FlowNetwork
@@ -9,11 +7,11 @@ from .paths import ShortestPaths
 from .traversal import Connectivity
 
 
-@dataclass
 class Walk:
-    vertices: list[int]
-    edges: list[int]
-    weight: int|float
+    def __init__(self,vertices,edges,weight):
+        self.vertices=vertices
+        self.edges=edges
+        self.weight=weight
 
 
 class Euler:
@@ -126,11 +124,19 @@ class TravelingSalesman:
         if not self.n:
             return self._tour([])
 
-        @lru_cache(maxsize=None)
+        memo={}
+
         def best(u,mask):
             if not mask:
                 return self.d[u][start]
-            return min(self.d[u][v]+best(v,mask^(1<<v)) for v in range(self.n) if mask>>v&1)
+            key=(u,mask)
+            if key not in memo:
+                cost=inf
+                for v in range(self.n):
+                    if mask&(1<<v):
+                        cost=min(cost,self.d[u][v]+best(v,mask^(1<<v)))
+                memo[key]=cost
+            return memo[key]
 
         mask=((1<<self.n)-1)^(1<<start)
         u=start

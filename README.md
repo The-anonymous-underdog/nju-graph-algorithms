@@ -1,13 +1,12 @@
 # 图论与算法 · 面向对象算法库
 
-南京大学图论与算法课程 OJ 大作业。Python 3.11 或以上版本。可通过命令行读取 JSON 用例，也可以直接导入类，在自己的 OJ 程序中按题面解析输入并调用算法。
+南京大学图论与算法课程 OJ 大作业。使用 Python 3.11 或以上版本和标准库。可通过命令行读取 JSON 用例，也可以直接导入类，在自己的 OJ 程序中按题面解析输入并调用算法。
 
 ## 克隆后运行
 
-在仓库根目录执行以下命令。建议在 Python 虚拟环境中安装依赖。
+在仓库根目录执行以下命令，装好 Python 即可运行。
 
 ```bash
-python -m pip install -r requirements.txt
 python run.py check
 python run.py list
 ```
@@ -73,9 +72,9 @@ print(SpanningTrees(tree).kruskal().weight)
 | `BipartiteGraph`、`GeneralMatching`、`Assignment` | 管理匹配、覆盖和带权指派的模型及算法 |
 | `Euler`、`Postman`、`TravelingSalesman` | 各自组合最短路、匹配、生成树或流，统一恢复路线 |
 | `GraphSets`、`Coloring`、`Planarity` | 独立、覆盖、支配、点和边染色、平面图判定 |
-| `Command` | 把 JSON 输入绑定到上述对象的方法。算法实现与使用者的输入输出格式分开 |
+| `cli.py` 中的普通函数 | 读取所需字段，创建对应对象，再调用一个算法方法。命令表把命令名对应到函数 |
 
-`Graph.add_edge(u,v,w)` 返回新边 ID。若图经修改，需重新建立 `TreeIndex`。目录中的模块和类可按下表定位。
+`Graph.add_edge(u,v,w)` 返回新边 ID。若图经修改，需重新建立 `TreeIndex`。每个类都用普通的 `__init__` 初始化。在源码中，BFS 就是队列加邻接表，Dijkstra 就是小根堆加松弛，Kruskal 就是边排序加并查集。命令行只是这些类的一种调用方式。
 
 ## 课程覆盖与命令速查
 
@@ -105,7 +104,7 @@ DFS、BFS、low-link、Hierholzer 主过程均为 O(V+E)。全局边连通度使
 | `bipartite-cover`, `bipartite-independent`, `bipartite-edge-cover` | 同上。König 最小点覆盖、其补集即最大独立集、匹配补边得到最小边覆盖。有孤立点时最小边覆盖为 null |
 | `hungarian` | `matrix` 为 n×m 费用矩阵，n≤m，必须给每对左右点的费用。可选 `maximum:true`。返回指派与总权 |
 | `blossom`, `minimum-edge-cover` | 无向图。一般图 Edmonds 缩花最大基数匹配，以及由最大匹配补边得到的最小边覆盖 |
-| `weighted-perfect-matching` | 无向带权图。带权 Blossom 求最小权完美匹配，无解返回 null。同一端点对保留最低权重 |
+| `weighted-perfect-matching` | 无向带权图的最小权完美匹配，无解返回 null。同一端点对保留最低权重。至多 16 个顶点用配对状压 DP，更大时用带权 Blossom |
 
 Hopcroft–Karp 使用 O(V+E√V) 的分层增广。稠密指派使用 O(n²m) 的 Hungarian。缩花基数匹配、加权 Blossom 适合中等规模图。
 
@@ -153,7 +152,7 @@ SCC 和拓扑为 O(V+E)。整数容量的 Ford–Fulkerson 为 O(EF)，Edmonds�
 | `bipartite-edge-coloring` | 左右部编号方式同 HK，使用双色交错链进行 Δ 染色。先合并平行边，返回实际边列表及颜色 |
 | `planarity-dmp`, `planarity-lr` | 返回布尔值。DMP 先做点双分解，再逐步把片段嵌入可选面。LR 使用 Left–Right 判定 |
 
-外部算法只用于两处后端。带权 Blossom 调用 NetworkX 的最小权匹配，LR 调用 NetworkX 的平面性判定。无权缩花、DMP、Christofides 的生成树、增边、欧拉与捷径过程由本库实现。无向邮递员与 Christofides 通过公开的带权匹配接口复用相同后端。最近邻和 2-opt 为启发式算法，README 中的近似比对应度量 TSP 的双树和 Christofides。
+带权 Blossom 按提纲附录 E6 的数组和增广步骤实现。LR 沿用平面图 OJ 笔记的整数边号做法。无向邮递员与 Christofides 调用同一个最小权完美匹配方法。最近邻和 2-opt 为启发式算法。上述近似比对应度量 TSP 的双树和 Christofides。
 
 ## 文件位置
 
@@ -163,9 +162,11 @@ graphlib_oj/traversal.py    搜索、强连通、双连通、拓扑与 2-SAT
 graphlib_oj/paths.py        最短路、差分约束和 d 叉堆
 graphlib_oj/trees.py        Prim、Kruskal、次小生成树和倍增
 graphlib_oj/matching.py     二分图和一般图匹配、指派与覆盖
+graphlib_oj/weighted_blossom.py  大规模完美匹配使用的带权缩花
 graphlib_oj/flow.py         最大流、费用流、全局连通度
 graphlib_oj/tours.py        欧拉迹、TSP、中国邮递员
 graphlib_oj/structure.py    独立覆盖支配、染色、平面性
-graphlib_oj/cli.py          命令注册、JSON 格式与统一入口
+graphlib_oj/lr_planarity.py  Left–Right 平面性判定
+graphlib_oj/cli.py          命令名、普通调用函数与 JSON 输入输出
 graphlib_oj/examples.json   可直接交给运行脚本的样例和预期结果
 ```

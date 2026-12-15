@@ -1,5 +1,4 @@
 from collections import deque
-from dataclasses import dataclass
 from heapq import heappop,heappush
 from math import inf
 
@@ -11,11 +10,11 @@ class NegativeCycleError(ValueError):
     """A shortest path query encountered a negative cycle."""
 
 
-@dataclass
 class PathResult:
-    distance: list
-    parent: list
-    parent_edge: list
+    def __init__(self,distance,parent,parent_edge):
+        self.distance=distance
+        self.parent=parent
+        self.parent_edge=parent_edge
 
     def path_to(self,v):
         if type(v) is not int or not 0<=v<len(self.distance):
@@ -106,51 +105,62 @@ class ShortestPaths:
             return True
         return False
 
-    def _dijkstra(self,source,mode='heap',arity=None,potential=None):
-        g=self.graph
+    def _heap_dijkstra(self,source,potential=None):
         result=self._start(source)
         dist=result.distance
-
-        def scan(u,push):
-            for v,w,eid in g.neighbors(u):
+        queue=[(0,source)]
+        while queue:
+            d,u=heappop(queue)
+            if d!=dist[u]:
+                continue
+            for v,w,eid in self.graph.neighbors(u):
                 if potential is not None:
                     reduced=w+potential[u]-potential[v]
                     # Roundoff can make a mathematically zero reduced cost slightly negative.
                     w=max(0,reduced)
                 if self._relax(result,u,v,w,eid):
-                    push(v)
+                    heappush(queue,(dist[v],v))
+        return result
 
-        if mode=='heap':
-            queue=[(0,source)]
-            while queue:
-                d,u=heappop(queue)
-                if d==dist[u]:
-                    scan(u,lambda v:heappush(queue,(dist[v],v)))
-        elif mode=='dary':
-            heap=DaryHeap(dist,arity)
-            heap.decrease(source)
-            while heap:
-                scan(heap.pop(),heap.decrease)
-        elif mode=='dense':
-            remaining=list(range(g.n))
-            while remaining:
-                i=min(range(len(remaining)),key=lambda j:dist[remaining[j]])
-                u=remaining[i]
-                if dist[u]==inf:
-                    break
-                remaining[i]=remaining[-1]
-                remaining.pop()
-                scan(u,lambda v:None)
-        else:
-            raise ValueError('Dijkstra mode must be heap, dense or dary')
+    def _dary_dijkstra(self,source,arity):
+        result=self._start(source)
+        heap=DaryHeap(result.distance,arity)
+        heap.decrease(source)
+        while heap:
+            u=heap.pop()
+            for v,w,eid in self.graph.neighbors(u):
+                if self._relax(result,u,v,w,eid):
+                    heap.decrease(v)
+        return result
+
+    def _dense_dijkstra(self,source):
+        g=self.graph
+        result=self._start(source)
+        seen=[False]*g.n
+        for _ in range(g.n):
+            u=-1
+            for v in range(g.n):
+                if not seen[v] and (u<0 or result.distance[v]<result.distance[u]):
+                    u=v
+            if u<0 or result.distance[u]==inf:
+                break
+            seen[u]=True
+            for v,w,eid in g.neighbors(u):
+                self._relax(result,u,v,w,eid)
         return result
 
     def dijkstra(self,source,mode='heap',arity=None):
         if any(e.weight<0 for e in self.graph.edges):
             raise ValueError('Dijkstra requires nonnegative edge weights')
-        if arity is None:
-            arity=max(2,len(self.graph.edges)//max(1,self.graph.n))
-        return self._dijkstra(source,mode,arity)
+        if mode=='heap':
+            return self._heap_dijkstra(source)
+        if mode=='dense':
+            return self._dense_dijkstra(source)
+        if mode=='dary':
+            if arity is None:
+                arity=max(2,len(self.graph.edges)//max(1,self.graph.n))
+            return self._dary_dijkstra(source,arity)
+        raise ValueError('Dijkstra mode must be heap, dense or dary')
 
     def dense_all_pairs(self,arity=None):
         g=self.graph
@@ -159,7 +169,7 @@ class ShortestPaths:
         if arity is None:
             arity=max(2,len(g.edges)//max(1,g.n))
         integer(arity,'heap arity',2)
-        return [self._dijkstra(u,'dary',arity).distance for u in range(g.n)]
+        return [self._dary_dijkstra(u,arity).distance for u in range(g.n)]
 
     def zero_one(self,source):
         if any(e.weight not in (0,1) for e in self.graph.edges):
@@ -294,7 +304,7 @@ class ShortestPaths:
         h=self._bellman(PathResult([0]*n,[None]*n,[None]*n)).distance
         distance=[]
         for u in range(n):
-            row=self._dijkstra(u,potential=h).distance
+            row=self._heap_dijkstra(u,potential=h).distance
             distance.append([d-h[u]+h[v] if d!=inf else inf for v,d in enumerate(row)])
         return distance
 

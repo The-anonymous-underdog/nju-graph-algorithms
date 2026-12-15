@@ -1,10 +1,7 @@
 import argparse
 import json
 import sys
-from dataclasses import asdict,dataclass,is_dataclass
-from importlib.resources import files
 from math import isfinite
-from operator import methodcaller
 from pathlib import Path
 
 from .flow import FlowNetwork,GlobalCuts
@@ -15,19 +12,6 @@ from .structure import Coloring,GraphSets,Planarity
 from .tours import Euler,MixedPostman,Postman,TravelingSalesman
 from .traversal import Connectivity,Traversal,TwoSAT
 from .trees import SpanningTrees,TreeIndex
-
-
-@dataclass(frozen=True)
-class Command:
-    build: object
-    method: object
-    required: tuple=()
-    optional: tuple=()
-
-    def run(self,data):
-        obj=self.build(data)
-        return self.method(obj,**{k:data[k] for k in self.required},
-                           **{k:data[k] for k in self.optional if k in data})
 
 
 def graph(data):
@@ -91,32 +75,11 @@ def combine(g,operation,other_edges=()):
     return {'n':out.n,'directed':out.directed,'edges':[(e.u,e.v) for e in out.edges]}
 
 
-def dijkstra_mode(paths,source,mode,arity=None,target=None):
-    result=paths.dijkstra(source,mode,arity)
-    return with_path(result,target)
-
-
 def with_path(result,target=None):
-    values=asdict(result)
+    values=vars(result).copy()
     if target is not None:
         values['path']=result.path_to(target)
     return values
-
-
-def g_command(cls,method,required=(),optional=()):
-    return Command(lambda d:cls(graph(d)),methodcaller_for(method),required,optional)
-
-
-def methodcaller_for(method):
-    def invoke(obj,**kwargs):
-        return methodcaller(method,**kwargs)(obj)
-    return invoke
-
-
-def path_command(method,optional=()):
-    def invoke(obj,source,target=None,**kwargs):
-        return with_path(getattr(obj,method)(source,**kwargs),target)
-    return Command(lambda d:ShortestPaths(graph(d)),invoke,('source',),('target',)+optional)
 
 
 def matching(obj,method='hk'):
@@ -136,90 +99,8 @@ def tree_queries(index,queries):
     return [{'lca':index.lca(u,v),'max_edge':max(index.largest(u,v),default=None)} for u,v in queries]
 
 
-def small_tsp(d):
-    return TravelingSalesman(d['matrix'])
-
-
-def flow_command(method,optional=()):
-    return Command(network,methodcaller_for(method),('s','t'),optional)
-
-
 def postman_graph(data,directed):
     return Postman(Graph(data['n'],data.get('edges',()),directed=directed))
-
-
-COMMANDS={
-    'disjoint-set':Command(disjoint_set,lambda result:result),
-    'graph-ops':Command(graph,combine,('operation',),('other_edges',)),
-    'graph-pair':Command(graph_pair,pair_operations,('operations',)),
-    'bfs':Command(lambda d:Traversal(graph(d)),lambda g,sources,target=None:with_path(g.bfs(sources),target),
-                  ('sources',),('target',)),
-    'dfs':g_command(Traversal,'dfs',optional=('source',)),
-    'components':g_command(Traversal,'components',optional=('weak',)),
-    'bipartite':g_command(Traversal,'bipartite'),
-    'toposort':g_command(Traversal,'topological',optional=('method',)),
-    'closure':g_command(Traversal,'closure',optional=('method',)),
-    'isometric':g_command(Traversal,'isometric',('vertices',)),
-    'lowlink':g_command(Connectivity,'lowlink'),
-    'strong-orientation':Command(lambda d:Connectivity(graph(d)),lambda g:g.lowlink().orientation),
-    'scc':g_command(Connectivity,'scc',optional=('method',)),
-    '2sat':Command(sat,methodcaller_for('solve')),
-    'euler':g_command(Euler,'walk',optional=('start','circuit')),
-    'dijkstra':path_command('dijkstra',('mode','arity')),
-    'dary-dijkstra':Command(lambda d:ShortestPaths(graph(d)),
-                            lambda g,source,arity=None,target=None:dijkstra_mode(g,source,'dary',arity,target),
-                            ('source',),('arity','target')),
-    'dary-all-pairs':g_command(ShortestPaths,'dense_all_pairs',optional=('arity',)),
-    'zero-one-bfs':path_command('zero_one'),
-    'dial':path_command('dial',('max_weight',)),
-    'bellman-ford':path_command('bellman_ford'),
-    'dag-shortest':path_command('dag'),
-    'floyd-warshall':g_command(ShortestPaths,'floyd_warshall'),
-    'floyd-path':g_command(ShortestPaths,'floyd_path',('source','target')),
-    'johnson':g_command(ShortestPaths,'johnson'),
-    'min-plus-apsp':g_command(ShortestPaths,'min_plus'),
-    'difference-constraints':Command(lambda d:DifferenceConstraints(d['n'],d.get('constraints',())),
-                                     methodcaller_for('solve')),
-    'kruskal':g_command(SpanningTrees,'kruskal',optional=('maximum','buckets')),
-    'prim':g_command(SpanningTrees,'prim',optional=('maximum','dense')),
-    'second-mst':g_command(SpanningTrees,'second',optional=('strict',)),
-    'tree-queries':Command(lambda d:TreeIndex(graph(d)),tree_queries,('queries',)),
-    'mst-bottleneck':Command(graph,mst_bottleneck,('u','v')),
-    'hopcroft-karp':Command(bipartite,matching),
-    'kuhn':Command(bipartite,lambda g:matching(g,'kuhn')),
-    'bipartite-cover':Command(bipartite,methodcaller_for('minimum_vertex_cover')),
-    'bipartite-independent':Command(bipartite,lambda g:complement_cover(g)),
-    'bipartite-edge-cover':Command(bipartite,methodcaller_for('minimum_edge_cover')),
-    'hungarian':Command(lambda d:Assignment(d['matrix']),methodcaller_for('solve'),optional=('maximum',)),
-    'blossom':Command(lambda d:GeneralMatching(graph(d)),lambda g:matching_pairs(g.cardinality())),
-    'weighted-perfect-matching':g_command(GeneralMatching,'perfect_min_weight'),
-    'minimum-edge-cover':g_command(GeneralMatching,'minimum_edge_cover'),
-    'dinic':flow_command('dinic'),
-    'edmonds-karp':flow_command('edmonds_karp'),
-    'ford-fulkerson':flow_command('ford_fulkerson'),
-    'min-cost-flow':flow_command('min_cost',('limit',)),
-    'edge-connectivity':g_command(GlobalCuts,'edge_connectivity'),
-    'vertex-connectivity':g_command(GlobalCuts,'vertex_connectivity'),
-    'maximal-matching':g_command(GraphSets,'maximal_matching'),
-    'edge-dominating-set':g_command(GraphSets,'maximal_matching'),
-    'vertex-cover-2approx':g_command(GraphSets,'vertex_cover'),
-    'greedy-independent':Command(lambda d:GraphSets(graph(d)),methodcaller('greedy','independent')),
-    'dominating-set-greedy':Command(lambda d:GraphSets(graph(d)),methodcaller('greedy','set-cover')),
-    'dominating-set-textbook':Command(lambda d:GraphSets(graph(d)),methodcaller('greedy','remaining-degree')),
-    'vertex-coloring':g_command(Coloring,'vertices'),
-    'misra-gries':g_command(Coloring,'misra_gries'),
-    'dcec':g_command(Coloring,'dcec'),
-    'bipartite-edge-coloring':Command(bipartite,methodcaller_for('edge_coloring')),
-    'planarity-dmp':g_command(Planarity,'dmp'),
-    'planarity-lr':g_command(Planarity,'left_right'),
-    'tsp-nearest':Command(small_tsp,methodcaller_for('nearest'),optional=('start','two_opt')),
-    'tsp-double-tree':Command(small_tsp,lambda g,start=0:g.christofides(start,True),optional=('start',)),
-    'christofides':Command(small_tsp,methodcaller_for('christofides'),optional=('start',)),
-    'held-karp':Command(small_tsp,methodcaller_for('held_karp'),optional=('start',)),
-    'postman-undirected':Command(lambda d:postman_graph(d,False),methodcaller_for('solve')),
-    'postman-directed':Command(lambda d:postman_graph(d,True),methodcaller_for('solve')),
-    'postman-mixed':Command(lambda d:MixedPostman(d['n'],d.get('edges',())),methodcaller_for('solve'))
-}
 
 
 def complement_cover(graph):
@@ -233,9 +114,348 @@ def matching_pairs(pairs):
     return {'size':len(pairs),'pairs':pairs}
 
 
+def graph_operations(data):
+    g=graph(data)
+    return combine(g,data['operation'],data.get('other_edges',()))
+
+
+def graph_pair_operations(data):
+    pair=graph_pair(data)
+    return pair_operations(pair,data['operations'])
+
+
+def bfs(data):
+    solver=Traversal(graph(data))
+    return with_path(solver.bfs(data['sources']),data.get('target'))
+
+
+def dfs(data):
+    return Traversal(graph(data)).dfs(data.get('source'))
+
+
+def components(data):
+    return Traversal(graph(data)).components(data.get('weak',False))
+
+
+def bipartite_coloring(data):
+    return Traversal(graph(data)).bipartite()
+
+
+def toposort(data):
+    return Traversal(graph(data)).topological(data.get('method','kahn'))
+
+
+def closure(data):
+    return Traversal(graph(data)).closure(data.get('method','bfs'))
+
+
+def isometric(data):
+    return Traversal(graph(data)).isometric(data['vertices'])
+
+
+def lowlink(data):
+    return vars(Connectivity(graph(data)).lowlink())
+
+
+def strong_orientation(data):
+    return Connectivity(graph(data)).lowlink().orientation
+
+
+def scc(data):
+    return Connectivity(graph(data)).scc(data.get('method','tarjan'))
+
+
+def two_sat(data):
+    return sat(data).solve()
+
+
+def euler(data):
+    walk=Euler(graph(data)).walk(data.get('start'),data.get('circuit',False))
+    return None if walk is None else vars(walk)
+
+
+def dijkstra(data):
+    solver=ShortestPaths(graph(data))
+    result=solver.dijkstra(data['source'],data.get('mode','heap'),data.get('arity'))
+    return with_path(result,data.get('target'))
+
+
+def dary_dijkstra(data):
+    solver=ShortestPaths(graph(data))
+    result=solver.dijkstra(data['source'],'dary',data.get('arity'))
+    return with_path(result,data.get('target'))
+
+
+def dary_all_pairs(data):
+    return ShortestPaths(graph(data)).dense_all_pairs(data.get('arity'))
+
+
+def zero_one_bfs(data):
+    solver=ShortestPaths(graph(data))
+    return with_path(solver.zero_one(data['source']),data.get('target'))
+
+
+def dial(data):
+    solver=ShortestPaths(graph(data))
+    return with_path(solver.dial(data['source'],data.get('max_weight')),data.get('target'))
+
+
+def bellman_ford(data):
+    solver=ShortestPaths(graph(data))
+    return with_path(solver.bellman_ford(data['source']),data.get('target'))
+
+
+def dag_shortest(data):
+    solver=ShortestPaths(graph(data))
+    return with_path(solver.dag(data['source']),data.get('target'))
+
+
+def floyd_warshall(data):
+    return ShortestPaths(graph(data)).floyd_warshall()
+
+
+def floyd_path(data):
+    return ShortestPaths(graph(data)).floyd_path(data['source'],data['target'])
+
+
+def johnson(data):
+    return ShortestPaths(graph(data)).johnson()
+
+
+def min_plus_apsp(data):
+    return ShortestPaths(graph(data)).min_plus()
+
+
+def difference_constraints(data):
+    return DifferenceConstraints(data['n'],data.get('constraints',())).solve()
+
+
+def kruskal(data):
+    solver=SpanningTrees(graph(data))
+    return vars(solver.kruskal(data.get('maximum',False),data.get('buckets',False)))
+
+
+def prim(data):
+    solver=SpanningTrees(graph(data))
+    return vars(solver.prim(data.get('maximum',False),data.get('dense',False)))
+
+
+def second_mst(data):
+    return SpanningTrees(graph(data)).second(data.get('strict',False))
+
+
+def query_tree(data):
+    return tree_queries(TreeIndex(graph(data)),data['queries'])
+
+
+def bottleneck(data):
+    return mst_bottleneck(graph(data),data['u'],data['v'])
+
+
+def hopcroft_karp(data):
+    return matching(bipartite(data),'hk')
+
+
+def kuhn(data):
+    return matching(bipartite(data),'kuhn')
+
+
+def bipartite_cover(data):
+    return bipartite(data).minimum_vertex_cover()
+
+
+def bipartite_independent(data):
+    return complement_cover(bipartite(data))
+
+
+def bipartite_edge_cover(data):
+    return bipartite(data).minimum_edge_cover()
+
+
+def hungarian(data):
+    return Assignment(data['matrix']).solve(data.get('maximum',False))
+
+
+def blossom(data):
+    return matching_pairs(GeneralMatching(graph(data)).cardinality())
+
+
+def weighted_perfect_matching(data):
+    return GeneralMatching(graph(data)).perfect_min_weight()
+
+
+def minimum_edge_cover(data):
+    return GeneralMatching(graph(data)).minimum_edge_cover()
+
+
+def dinic(data):
+    return vars(network(data).dinic(data['s'],data['t']))
+
+
+def edmonds_karp(data):
+    return vars(network(data).edmonds_karp(data['s'],data['t']))
+
+
+def ford_fulkerson(data):
+    return vars(network(data).ford_fulkerson(data['s'],data['t']))
+
+
+def min_cost_flow(data):
+    return vars(network(data).min_cost(data['s'],data['t'],data.get('limit')))
+
+
+def edge_connectivity(data):
+    return GlobalCuts(graph(data)).edge_connectivity()
+
+
+def vertex_connectivity(data):
+    return GlobalCuts(graph(data)).vertex_connectivity()
+
+
+def maximal_matching(data):
+    return GraphSets(graph(data)).maximal_matching()
+
+
+def vertex_cover_approx(data):
+    return GraphSets(graph(data)).vertex_cover()
+
+
+def greedy_independent(data):
+    return GraphSets(graph(data)).greedy('independent')
+
+
+def dominating_set_greedy(data):
+    return GraphSets(graph(data)).greedy('set-cover')
+
+
+def dominating_set_textbook(data):
+    return GraphSets(graph(data)).greedy('remaining-degree')
+
+
+def vertex_coloring(data):
+    return Coloring(graph(data)).vertices()
+
+
+def misra_gries(data):
+    return Coloring(graph(data)).misra_gries()
+
+
+def dcec(data):
+    return Coloring(graph(data)).dcec()
+
+
+def bipartite_edge_coloring(data):
+    return bipartite(data).edge_coloring()
+
+
+def planarity_dmp(data):
+    return Planarity(graph(data)).dmp()
+
+
+def planarity_lr(data):
+    return Planarity(graph(data)).left_right()
+
+
+def tsp_nearest(data):
+    return TravelingSalesman(data['matrix']).nearest(data.get('start',0),data.get('two_opt',False))
+
+
+def tsp_double_tree(data):
+    return TravelingSalesman(data['matrix']).christofides(data.get('start',0),True)
+
+
+def christofides(data):
+    return TravelingSalesman(data['matrix']).christofides(data.get('start',0))
+
+
+def held_karp(data):
+    return TravelingSalesman(data['matrix']).held_karp(data.get('start',0))
+
+
+def postman_undirected(data):
+    return vars(postman_graph(data,False).solve())
+
+
+def postman_directed(data):
+    return vars(postman_graph(data,True).solve())
+
+
+def postman_mixed(data):
+    walk=MixedPostman(data['n'],data.get('edges',())).solve()
+    return None if walk is None else vars(walk)
+
+
+COMMANDS={
+    'disjoint-set':disjoint_set,
+    'graph-ops':graph_operations,
+    'graph-pair':graph_pair_operations,
+    'bfs':bfs,
+    'dfs':dfs,
+    'components':components,
+    'bipartite':bipartite_coloring,
+    'toposort':toposort,
+    'closure':closure,
+    'isometric':isometric,
+    'lowlink':lowlink,
+    'strong-orientation':strong_orientation,
+    'scc':scc,
+    '2sat':two_sat,
+    'euler':euler,
+    'dijkstra':dijkstra,
+    'dary-dijkstra':dary_dijkstra,
+    'dary-all-pairs':dary_all_pairs,
+    'zero-one-bfs':zero_one_bfs,
+    'dial':dial,
+    'bellman-ford':bellman_ford,
+    'dag-shortest':dag_shortest,
+    'floyd-warshall':floyd_warshall,
+    'floyd-path':floyd_path,
+    'johnson':johnson,
+    'min-plus-apsp':min_plus_apsp,
+    'difference-constraints':difference_constraints,
+    'kruskal':kruskal,
+    'prim':prim,
+    'second-mst':second_mst,
+    'tree-queries':query_tree,
+    'mst-bottleneck':bottleneck,
+    'hopcroft-karp':hopcroft_karp,
+    'kuhn':kuhn,
+    'bipartite-cover':bipartite_cover,
+    'bipartite-independent':bipartite_independent,
+    'bipartite-edge-cover':bipartite_edge_cover,
+    'hungarian':hungarian,
+    'blossom':blossom,
+    'weighted-perfect-matching':weighted_perfect_matching,
+    'minimum-edge-cover':minimum_edge_cover,
+    'dinic':dinic,
+    'edmonds-karp':edmonds_karp,
+    'ford-fulkerson':ford_fulkerson,
+    'min-cost-flow':min_cost_flow,
+    'edge-connectivity':edge_connectivity,
+    'vertex-connectivity':vertex_connectivity,
+    'maximal-matching':maximal_matching,
+    'edge-dominating-set':maximal_matching,
+    'vertex-cover-2approx':vertex_cover_approx,
+    'greedy-independent':greedy_independent,
+    'dominating-set-greedy':dominating_set_greedy,
+    'dominating-set-textbook':dominating_set_textbook,
+    'vertex-coloring':vertex_coloring,
+    'misra-gries':misra_gries,
+    'dcec':dcec,
+    'bipartite-edge-coloring':bipartite_edge_coloring,
+    'planarity-dmp':planarity_dmp,
+    'planarity-lr':planarity_lr,
+    'tsp-nearest':tsp_nearest,
+    'tsp-double-tree':tsp_double_tree,
+    'christofides':christofides,
+    'held-karp':held_karp,
+    'postman-undirected':postman_undirected,
+    'postman-directed':postman_directed,
+    'postman-mixed':postman_mixed
+}
+
+
 def normalize(value):
-    if is_dataclass(value):
-        return normalize(asdict(value))
     if isinstance(value,dict):
         return {k:normalize(v) for k,v in value.items()}
     if isinstance(value,(list,tuple)):
@@ -251,11 +471,11 @@ def run(name,data):
     command=COMMANDS.get(name)
     if command is None:
         raise ValueError(f'unknown algorithm: {name}')
-    return normalize(command.run(data))
+    return normalize(command(data))
 
 
 def examples():
-    return json.loads(files('graphlib_oj').joinpath('examples.json').read_text(encoding='utf-8'))
+    return json.loads(Path(__file__).with_name('examples.json').read_text(encoding='utf-8'))
 
 
 def main(argv=None):

@@ -1,4 +1,5 @@
 from collections import deque
+from .lr_planarity import LRPlanarity
 
 from .matching import BipartiteGraph
 from .model import Graph
@@ -238,11 +239,7 @@ class Planarity:
         self.graph=graph
 
     def left_right(self):
-        import networkx as nx
-        g=nx.Graph()
-        g.add_nodes_from(range(self.graph.n))
-        g.add_edges_from(sorted(self.graph.simple_edge_set()))
-        return nx.check_planarity(g)[0]
+        return LRPlanarity(self.graph).solve()
 
     def dmp(self):
         simple=Graph(self.graph.n,sorted(self.graph.simple_edge_set()))

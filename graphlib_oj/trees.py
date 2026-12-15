@@ -1,14 +1,13 @@
-from dataclasses import dataclass
 from heapq import heappop,heappush
 
 from .model import DisjointSet,Graph
 
 
-@dataclass
 class Forest:
-    weight: int|float
-    edges: list[int]
-    components: int
+    def __init__(self,weight,edges,components):
+        self.weight=weight
+        self.edges=edges
+        self.components=components
 
 
 class SpanningTrees:
@@ -40,46 +39,57 @@ class SpanningTrees:
         return result
 
     def prim(self,maximum=False,dense=False):
+        if dense:
+            return self._dense_prim(maximum)
         g=self.graph
         sign=-1 if maximum else 1
         seen=[False]*g.n
         answer=Forest(0,[],0)
-        best=[None]*g.n
-        queue=[]
-
-        def visit(u):
-            seen[u]=True
-            for v,w,eid in g.neighbors(u):
-                if seen[v]:
-                    continue
-                candidate=(sign*w,eid,v)
-                if dense:
-                    if best[v] is None or candidate<best[v]:
-                        best[v]=candidate
-                else:
-                    heappush(queue,candidate)
-
         for root in range(g.n):
             if seen[root]:
                 continue
             answer.components+=1
-            visit(root)
+            queue=[(0,-1,root)]
+            while queue:
+                w,eid,u=heappop(queue)
+                if seen[u]:
+                    continue
+                seen[u]=True
+                if eid>=0:
+                    answer.weight+=w*sign
+                    answer.edges.append(eid)
+                for v,cost,edge_id in g.neighbors(u):
+                    if not seen[v]:
+                        heappush(queue,(sign*cost,edge_id,v))
+        return answer
+
+    def _dense_prim(self,maximum):
+        g=self.graph
+        sign=-1 if maximum else 1
+        answer=Forest(0,[],0)
+        seen=[False]*g.n
+        best=[None]*g.n
+        for root in range(g.n):
+            if seen[root]:
+                continue
+            answer.components+=1
+            best[root]=(0,-1)
             while True:
-                if dense:
-                    edge=min((best[v] for v in range(g.n) if not seen[v] and best[v] is not None),
-                             default=None)
-                else:
-                    edge=None
-                    while queue and edge is None:
-                        candidate=heappop(queue)
-                        if not seen[candidate[2]]:
-                            edge=candidate
-                if edge is None:
+                u=-1
+                for v in range(g.n):
+                    if not seen[v] and best[v] is not None and (u<0 or best[v]<best[u]):
+                        u=v
+                if u<0:
                     break
-                w,eid,v=edge
-                answer.weight+=w*sign
-                answer.edges.append(eid)
-                visit(v)
+                seen[u]=True
+                w,eid=best[u]
+                if eid>=0:
+                    answer.weight+=sign*w
+                    answer.edges.append(eid)
+                for v,cost,edge_id in g.neighbors(u):
+                    candidate=(sign*cost,edge_id)
+                    if not seen[v] and (best[v] is None or candidate<best[v]):
+                        best[v]=candidate
         return answer
 
     def second(self,strict=False):

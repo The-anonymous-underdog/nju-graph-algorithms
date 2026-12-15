@@ -1,5 +1,4 @@
 from collections import deque
-from dataclasses import dataclass
 from heapq import heappop,heappush
 from math import inf
 
@@ -7,20 +6,20 @@ from .model import Graph,integer
 from .traversal import Traversal
 
 
-@dataclass(slots=True)
 class ResidualArc:
-    to: int
-    reverse: int
-    capacity: int
-    cost: int=0
+    def __init__(self,to,reverse,capacity,cost=0):
+        self.to=to
+        self.reverse=reverse
+        self.capacity=capacity
+        self.cost=cost
 
 
-@dataclass
 class FlowResult:
-    value: int
-    edge_flow: list[int]
-    source_side: list[int]
-    cost: int=0
+    def __init__(self,value,edge_flow,source_side,cost=0):
+        self.value=value
+        self.edge_flow=edge_flow
+        self.source_side=source_side
+        self.cost=cost
 
 
 class FlowNetwork:

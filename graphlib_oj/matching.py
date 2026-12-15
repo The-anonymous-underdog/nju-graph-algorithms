@@ -1,14 +1,14 @@
 from collections import deque
-from dataclasses import dataclass
 from math import inf
 
 from .model import integer,weight
+from .weighted_blossom import WeightedBlossom
 
 
-@dataclass
 class BipartiteResult:
-    left: list[int]
-    right: list[int]
+    def __init__(self,left,right):
+        self.left=left
+        self.right=right
 
     @property
     def pairs(self):
@@ -312,17 +312,63 @@ class GeneralMatching:
         return sorted(pairs)
 
     def perfect_min_weight(self):
-        import networkx as nx
-        g=nx.Graph()
-        g.add_nodes_from(range(self.graph.n))
-        for e in self.graph.edges:
-            if e.u!=e.v and (not g.has_edge(e.u,e.v) or e.weight<g[e.u][e.v]['weight']):
-                g.add_edge(e.u,e.v,weight=e.weight)
-        ratios=[(data,data['weight'].as_integer_ratio()) for _,_,data in g.edges(data=True)]
-        scale=max((b for _,(_,b) in ratios),default=1)
-        for data,(a,b) in ratios:
-            data['exact']=a*(scale//b)
-        pairs=sorted(tuple(sorted(pair)) for pair in nx.min_weight_matching(g,weight='exact'))
-        if 2*len(pairs)!=self.graph.n:
+        n=self.graph.n
+        if n%2:
             return None
-        return {'pairs':pairs,'weight':sum(g[u][v]['weight'] for u,v in pairs)}
+        cost={}
+        for e in self.graph.edges:
+            if e.u!=e.v:
+                pair=tuple(sorted((e.u,e.v)))
+                if pair not in cost or e.weight<cost[pair]:
+                    cost[pair]=e.weight
+        if n<=16:
+            pairs=self._perfect_dp(n,cost)
+        else:
+            ratios={pair:w.as_integer_ratio() for pair,w in cost.items()}
+            scale=max((b for a,b in ratios.values()),default=1)
+            scaled={pair:a*(scale//b) for pair,(a,b) in ratios.items()}
+            if not scaled:
+                return None
+            low,high=min(scaled.values()),max(scaled.values())
+            # The bonus makes every extra matched pair more valuable than any weight improvement.
+            bonus=(n//2)*(high-low)+1
+            edges=[(u,v,bonus+high-w) for (u,v),w in scaled.items()]
+            pairs=WeightedBlossom(n,edges).solve()
+        if pairs is None or 2*len(pairs)!=n:
+            return None
+        return {'pairs':pairs,'weight':sum(cost[u,v] for u,v in pairs)}
+
+    @staticmethod
+    def _perfect_dp(n,cost):
+        # Fix one unmatched vertex. Try pairing it with each remaining neighbor.
+        distance={0:0}
+        choice={}
+
+        def solve(mask):
+            if mask in distance:
+                return distance[mask]
+            bit=mask&-mask
+            u=bit.bit_length()-1
+            rest=mask^bit
+            best=inf
+            for v in range(u+1,n):
+                if rest&(1<<v) and (u,v) in cost:
+                    candidate=solve(rest^(1<<v))
+                    if candidate==inf:
+                        continue
+                    candidate+=cost[u,v]
+                    if candidate<best:
+                        best=candidate
+                        choice[mask]=(u,v)
+            distance[mask]=best
+            return best
+
+        mask=(1<<n)-1
+        if solve(mask)==inf:
+            return None
+        pairs=[]
+        while mask:
+            u,v=choice[mask]
+            pairs.append((u,v))
+            mask^=(1<<u)|(1<<v)
+        return pairs
