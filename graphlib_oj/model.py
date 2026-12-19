@@ -1,4 +1,4 @@
-from math import isfinite
+from math import inf,isfinite
 
 
 def integer(value,name,minimum=0):
@@ -11,6 +11,25 @@ def weight(value):
     if type(value) not in (int,float) or (isinstance(value,float) and not isfinite(value)):
         raise ValueError('edge weight must be a finite number')
     return value
+
+
+def integer_weights(weights):
+    """Scale finite binary floating-point weights to integers without rounding."""
+    ratios=[w.as_integer_ratio() for w in weights]
+    scale=max((b for _,b in ratios),default=1)
+    return [a*(scale//b) for a,b in ratios],scale
+
+
+def unscale_weight(value,scale):
+    if scale==1 or value==inf:
+        return value
+    try:
+        return value/scale
+    except OverflowError:
+        quotient,remainder=divmod(value,scale)
+        if not remainder:
+            return quotient
+        raise ValueError('finite nonintegral result exceeds floating-point range') from None
 
 
 class Edge:
@@ -87,6 +106,14 @@ class Graph:
         for u,row in enumerate(self._adj):
             for v,w,eid in row:
                 yield u,v,w,eid
+
+    def integer_weights(self):
+        """Return an integral-weight graph with the same edge IDs, and its scale."""
+        if not any(type(e.weight) is float for e in self._edges):
+            return self,1
+        weights,scale=integer_weights(e.weight for e in self._edges)
+        return Graph(self.n,((e.u,e.v,w) for e,w in zip(self._edges,weights)),
+                     directed=self.directed),scale
 
     def require(self,directed):
         if self.directed!=directed:

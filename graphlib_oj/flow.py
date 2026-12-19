@@ -3,7 +3,7 @@ from heapq import heappop,heappush
 from math import inf
 
 from .model import Graph,integer
-from .traversal import Traversal
+from .traversal import Connectivity,Traversal
 
 
 class ResidualArc:
@@ -149,26 +149,18 @@ class FlowNetwork:
             adj[e.to][e.reverse].capacity+=amount
         return amount,amount*sum(e.cost for e in path)
 
-    def min_cost(self,s,t,limit=None):
+    def min_cost(self,s,t,limit=None,*,cycle_scope='global'):
+        if type(limit) is int and limit==-1:
+            limit=None
         if limit is not None:
             integer(limit,'limit')
+        if cycle_scope not in ('global','reachable','reject'):
+            raise ValueError('cycle_scope must be global, reachable or reject')
         adj,forward=self._residual(s,t)
         potential=[0]*self.n
-        # A virtual zero-cost source gives feasible potentials for every component.
-        if any(c and w<0 for _,_,c,w in self._edges):
-            for step in range(self.n):
-                changed=False
-                for u,row in enumerate(adj):
-                    for e in row:
-                        alt=potential[u]+e.cost
-                        if e.capacity and alt<potential[e.to]:
-                            potential[e.to]=alt
-                            changed=True
-                if not changed:
-                    break
-                if step==self.n-1:
-                    raise ValueError('min-cost flow input contains a negative-cost cycle')
         value=cost=0
+        if any(c and w<0 for _,_,c,w in self._edges):
+            potential,cost=self._initial_cost(adj,s,cycle_scope)
         while limit is None or value<limit:
             d=[inf]*self.n
             d[s]=0
@@ -194,6 +186,45 @@ class FlowNetwork:
             cost+=extra
         return self._result(adj,forward,s,value,cost)
 
+    def _initial_cost(self,adj,s,scope):
+        cost=0
+        while True:
+            distance=[inf if scope=='reachable' else 0]*self.n
+            distance[s]=0
+            parent=[None]*self.n
+            for _ in range(self.n):
+                changed=None
+                for u,row in enumerate(adj):
+                    if distance[u]==inf:
+                        continue
+                    for e in row:
+                        if e.capacity and distance[u]+e.cost<distance[e.to]:
+                            distance[e.to]=distance[u]+e.cost
+                            parent[e.to]=(u,e)
+                            changed=e.to
+                if changed is None:
+                    return [0 if d==inf else d for d in distance],cost
+            if scope!='global':
+                raise ValueError('min-cost flow input contains a negative-cost cycle')
+
+            # A change on pass n leads into a negative residual cycle. Sending
+            # flow along it lowers the cost without changing any net balance.
+            v=changed
+            for _ in range(self.n):
+                v=parent[v][0]
+            start=v
+            cycle=[]
+            while True:
+                v,e=parent[v]
+                cycle.append(e)
+                if v==start:
+                    break
+            amount=min(e.capacity for e in cycle)
+            for e in cycle:
+                e.capacity-=amount
+                adj[e.to][e.reverse].capacity+=amount
+            cost+=amount*sum(e.cost for e in cycle)
+
 
 class GlobalCuts:
     def __init__(self,graph):
@@ -204,6 +235,11 @@ class GlobalCuts:
         g=self.graph
         if g.n<2:
             return 0
+        # Alongside connectivity, detect cuts of size one using the original edge IDs.
+        if len(Traversal(g).components())>1:
+            return 0
+        if Connectivity(g).lowlink().bridges:
+            return 1
         matrix=[[0]*g.n for _ in range(g.n)]
         for e in g.edges:
             if e.u!=e.v:
@@ -239,18 +275,20 @@ class GlobalCuts:
         if n<2 or len(Traversal(g).components())>1:
             return 0
         pairs=g.simple_edge_set()
-        best=n-1
+        if Connectivity(g).lowlink().articulation:
+            return 1
+        best=min(len({v for v,_,_ in g.neighbors(u) if v!=u}) for u in range(n))
+        net=FlowNetwork(2*n)
+        for u in range(n):
+            net.add_edge(2*u,2*u+1,1)
+        for u,v in sorted(pairs):
+            net.add_edge(2*u+1,2*v,n)
+            net.add_edge(2*v+1,2*u,n)
         for s in range(n):
             for t in range(s+1,n):
                 if (s,t) in pairs:
                     continue
-                net=FlowNetwork(2*n)
-                for u in range(n):
-                    net.add_edge(2*u,2*u+1,1)
-                for u,v in pairs:
-                    net.add_edge(2*u+1,2*v,n)
-                    net.add_edge(2*v+1,2*u,n)
                 best=min(best,net.dinic(2*s+1,2*t).value)
-                if best==1:
-                    return 1
+                if best==2:
+                    return 2
         return best

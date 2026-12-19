@@ -2,7 +2,7 @@ from math import inf
 
 from .flow import FlowNetwork
 from .matching import GeneralMatching
-from .model import Graph,weight
+from .model import Graph,integer_weights,unscale_weight,weight
 from .paths import ShortestPaths
 from .traversal import Connectivity
 
@@ -20,6 +20,12 @@ class Euler:
 
     def walk(self,start=None,circuit=False):
         g=self.graph
+        graph,scale=g.integer_weights()
+        if graph is not g:
+            result=Euler(graph).walk(start,circuit)
+            if result is not None:
+                result.weight=unscale_weight(result.weight,scale)
+            return result
         edges=g.edges
         if start is not None:
             g.vertex(start)
@@ -75,10 +81,13 @@ class TravelingSalesman:
         self.n=len(self.d)
         if any(len(row)!=self.n for row in self.d):
             raise ValueError('TSP requires a square distance matrix')
+        self.symmetric=True
         for u,row in enumerate(self.d):
             for v,w in enumerate(row):
-                if weight(w)<0 or w!=self.d[v][u] or (u==v and w!=0):
-                    raise ValueError('TSP distances must be symmetric, nonnegative and zero on the diagonal')
+                if weight(w)<0 or (u==v and w!=0):
+                    raise ValueError('TSP distances must be nonnegative and zero on the diagonal')
+                if w!=self.d[v][u]:
+                    self.symmetric=False
 
     def _start(self,start):
         if type(start) is not int or not 0<=start<max(1,self.n):
@@ -87,8 +96,22 @@ class TravelingSalesman:
     def _tour(self,vertices):
         return {'tour':vertices,'weight':sum(self.d[u][v] for u,v in zip(vertices,vertices[1:]))}
 
+    def _integer_matrix(self):
+        if not any(type(w) is float for row in self.d for w in row):
+            return self,1
+        weights,scale=integer_weights(w for row in self.d for w in row)
+        matrix=[weights[u*self.n:(u+1)*self.n] for u in range(self.n)]
+        return TravelingSalesman(matrix),scale
+
     def nearest(self,start=0,two_opt=False):
+        solver,scale=self._integer_matrix()
+        if solver is not self:
+            result=solver.nearest(start,two_opt)
+            result['weight']=unscale_weight(result['weight'],scale)
+            return result
         self._start(start)
+        if two_opt and not self.symmetric:
+            raise ValueError('2-opt requires a symmetric distance matrix')
         if not self.n:
             return self._tour([])
         left=set(range(self.n))-{start}
@@ -118,6 +141,11 @@ class TravelingSalesman:
         return self._tour(tour)
 
     def held_karp(self,start=0):
+        solver,scale=self._integer_matrix()
+        if solver is not self:
+            result=solver.held_karp(start)
+            result['weight']=unscale_weight(result['weight'],scale)
+            return result
         self._start(start)
         if self.n>18:
             raise ValueError('Held-Karp is limited to 18 vertices')
@@ -150,6 +178,8 @@ class TravelingSalesman:
         return self._tour(tour+[start])
 
     def _metric(self):
+        if not self.symmetric:
+            raise ValueError('metric TSP requires a symmetric distance matrix')
         for row_u in self.d:
             for k,row_k in enumerate(self.d):
                 for v,direct in enumerate(row_u):
@@ -161,6 +191,12 @@ class TravelingSalesman:
     def christofides(self,start=0,double_tree=False):
         self._start(start)
         self._metric()
+        solver,scale=self._integer_matrix()
+        result=solver._christofides(start,double_tree)
+        result['weight']=unscale_weight(result['weight'],scale)
+        return result
+
+    def _christofides(self,start,double_tree):
         if self.n<2:
             return self.nearest(start)
         # Dense Prim on the complete metric graph, without materializing its edge list.
@@ -207,6 +243,12 @@ class Postman:
 
     def solve(self):
         g=self.graph
+        if not g.directed:
+            graph,scale=g.integer_weights()
+            if graph is not g:
+                result=Postman(graph).solve()
+                result.weight=unscale_weight(result.weight,scale)
+                return result
         edges=g.edges
         if not edges:
             return self._route([])

@@ -1,4 +1,6 @@
 from collections import deque
+from heapq import heapify,heappop,heappush
+
 from .lr_planarity import LRPlanarity
 
 from .matching import BipartiteGraph
@@ -27,6 +29,16 @@ class GraphSets:
         cover.update(e.u for e in edges if e.u==e.v)
         return sorted(cover)
 
+    def edge_dominating_set(self):
+        picked=self.maximal_matching()
+        edges=self.graph.edges
+        covered={u for eid in picked for u in (edges[eid].u,edges[eid].v)}
+        for e in edges:
+            if e.u==e.v and e.u not in covered:
+                picked.append(e.id)
+                covered.add(e.u)
+        return picked
+
     def _closed(self):
         g=self.graph
         closed=[{u} for u in range(g.n)]
@@ -36,20 +48,64 @@ class GraphSets:
         return closed
 
     def greedy(self,kind):
+        if kind not in ('independent','remaining-degree','set-cover'):
+            raise ValueError('unknown greedy set algorithm')
         closed=self._closed()
         alive=set(range(self.graph.n))
         if kind=='independent':
             alive.difference_update(e.u for e in self.graph.edges if e.u==e.v)
-        if kind not in ('independent','remaining-degree','set-cover'):
-            raise ValueError('unknown greedy set algorithm')
+        can_reuse=kind=='set-cover'
+        sign=1 if kind=='independent' else -1
+        score=[len(row&alive) for row in closed]
+        queue=[(sign*score[u],u) for u in range(self.graph.n) if can_reuse or u in alive]
+        heapify(queue)
         answer=[]
         while alive:
-            candidates=range(self.graph.n) if kind=='set-cover' else alive
-            sign=1 if kind=='independent' else -1
-            u=min(candidates,key=lambda v:(sign*len(closed[v]&alive),v))
+            key,u=heappop(queue)
+            if key!=sign*score[u] or (not can_reuse and u not in alive):
+                continue
             answer.append(u)
-            alive.difference_update(closed[u])
+            removed=closed[u]&alive
+            alive.difference_update(removed)
+            # Each removed vertex stops contributing to its neighbors' scores.
+            for x in removed:
+                for v in closed[x]:
+                    if can_reuse or v in alive:
+                        score[v]-=1
+                        heappush(queue,(sign*score[v],v))
         return answer
+
+
+class FreeColors:
+    def __init__(self,degree):
+        self.degree=degree
+        self.neighbors=[{} for _ in degree]
+        self.head=[0]*len(degree)
+        self.prev=[list(range(-1,d)) for d in degree]
+        self.next=[list(range(1,d+1))+[-1] for d in degree]
+
+    def take(self,u,color,v):
+        self.neighbors[u][color]=v
+        if color>self.degree[u]:
+            return
+        a,b=self.prev[u][color],self.next[u][color]
+        if a<0:
+            self.head[u]=b
+        else:
+            self.next[u][a]=b
+        if b>=0:
+            self.prev[u][b]=a
+
+    def release(self,u,color):
+        del self.neighbors[u][color]
+        if color>self.degree[u]:
+            return
+        first=self.head[u]
+        self.prev[u][color]=-1
+        self.next[u][color]=first
+        if first>=0:
+            self.prev[u][first]=color
+        self.head[u]=color
 
 
 class Coloring:
@@ -75,39 +131,37 @@ class Coloring:
         g=self.graph
         g.simple_edge_set(strict=True)
         edges=g.edges
-        bound=max((g.degree(u) for u in range(g.n)),default=0)+1
-        ends=[{} for _ in range(g.n)]
+        # Of the degree[u]+1 local colors, at least one is always unused.
+        free=FreeColors([g.degree(u) for u in range(g.n)])
+        ends=free.neighbors
         colors=[-1]*len(edges)
         id_for=[{v:eid for v,_,eid in g.neighbors(u)} for u in range(g.n)]
-
-        def missing(u):
-            return next(c for c in range(bound) if c not in ends[u])
 
         def recolor(changes):
             for eid,_ in changes:
                 u,v=edges[eid].u,edges[eid].v
                 old=colors[eid]
                 if old>=0:
-                    del ends[u][old]
-                    del ends[v][old]
+                    free.release(u,old)
+                    free.release(v,old)
             for eid,c in changes:
                 u,v=edges[eid].u,edges[eid].v
                 colors[eid]=c
-                ends[u][c]=v
-                ends[v][c]=u
+                free.take(u,c,v)
+                free.take(v,c,u)
 
         for e in edges:
             u=e.u
             fan=[e.v]
             seen={e.v}
             while True:
-                beta=missing(fan[-1])
+                beta=free.head[fan[-1]]
                 w=ends[u].get(beta)
                 if w is None or w in seen:
                     break
                 fan.append(w)
                 seen.add(w)
-            alpha=missing(u)
+            alpha=free.head[u]
             j=len(fan)-1
             if w is not None:
                 j=fan.index(w)-1
@@ -253,18 +307,68 @@ class Planarity:
                 e=edges[eid]
                 adj[e.u].append((e.v,eid))
                 adj[e.v].append((e.u,eid))
-            if len(ids)>3*len(vertices)-6 or not self._embed(adj,edges,ids):
+            if len(ids)>3*len(vertices)-6 or not DMPBlock(adj,edges,ids).solve():
                 return False
         return True
 
-    @staticmethod
-    def _path(adj,source,ends,forbidden,blocked=()):
-        queue=deque([source])
+
+class DMPFragment:
+    def __init__(self,edges,attachments):
+        self.edges=edges
+        self.attachments=attachments
+        self.faces=set()
+
+
+class DMPBlock:
+    def __init__(self,adj,edges,ids):
+        self.adj=adj
+        self.edges=edges
+        self.ids=ids
+        self.drawn=set()
+        self.used=set()
+
+    def _fragments(self,ids):
+        fragments=[]
+        seeds=[]
+        for eid in ids:
+            if eid in self.used:
+                continue
+            e=self.edges[eid]
+            if e.u in self.drawn and e.v in self.drawn:
+                fragments.append(DMPFragment({eid},{e.u,e.v}))
+            else:
+                if e.u not in self.drawn:
+                    seeds.append(e.u)
+                if e.v not in self.drawn:
+                    seeds.append(e.v)
+        seen=set()
+        for root in seeds:
+            if root in seen:
+                continue
+            queue=[root]
+            seen.add(root)
+            edges=set()
+            attachments=set()
+            for u in queue:
+                for v,eid in self.adj[u]:
+                    if eid in self.used:
+                        continue
+                    edges.add(eid)
+                    if v in self.drawn:
+                        attachments.add(v)
+                    elif v not in seen:
+                        seen.add(v)
+                        queue.append(v)
+            fragments.append(DMPFragment(edges,attachments))
+        return fragments
+
+    def _path(self,source,ends,allowed):
         parent={source:(None,None)}
+        queue=deque([source])
         while queue:
             u=queue.popleft()
-            for v,eid in adj[u]:
-                if v in parent or eid in blocked:
+            for v,eid in self.adj[u]:
+                if v in parent or eid not in allowed:
                     continue
                 parent[v]=(u,eid)
                 if v in ends:
@@ -276,63 +380,62 @@ class Planarity:
                         if eid is not None:
                             ids.append(eid)
                     return vertices[::-1],ids[::-1]
-                if v not in forbidden:
+                if v not in self.drawn:
                     queue.append(v)
         return None
 
-    @classmethod
-    def _embed(cls,adj,edges,ids):
-        eid=ids[0]
-        first=edges[eid]
-        cycle,path_ids=cls._path(adj,first.u,{first.v},set(),{eid})
-        drawn=set(cycle)
-        remaining=set(ids)-set(path_ids)-{eid}
+    def solve(self):
+        eid=self.ids[0]
+        first=self.edges[eid]
+        cycle,path_ids=self._path(first.u,{first.v},set(self.ids)-{eid})
+        self.drawn.update(cycle)
+        self.used.update(path_ids)
+        self.used.add(eid)
         faces=[cycle,cycle[::-1]]
-        while remaining:
-            seen=set()
-            segments=[]
-            for eid in sorted(remaining):
-                e=edges[eid]
-                if e.u in drawn and e.v in drawn:
-                    segments.append(({e.u,e.v},{eid}))
-            for root in adj:
-                if root in drawn or root in seen:
-                    continue
-                seen.add(root)
-                stack=[root]
-                attachments=set()
-                segment=set()
-                while stack:
-                    u=stack.pop()
-                    for v,eid in adj[u]:
-                        if eid not in remaining:
-                            continue
-                        segment.add(eid)
-                        if v in drawn:
-                            attachments.add(v)
-                        elif v not in seen:
-                            seen.add(v)
-                            stack.append(v)
-                segments.append((attachments,segment))
-            face_sets=list(map(set,faces))
-            options=[]
-            for attach,segment in segments:
-                choices=[i for i,face in enumerate(face_sets) if attach<=face]
-                if not choices:
-                    return False
-                options.append((choices,attach,segment))
-            choices,attach,segment=min(options,key=lambda x:len(x[0]))
-            k=choices[0]
-            start=min(attach)
-            local={u:[(v,i) for v,i in row if i in segment] for u,row in adj.items()}
-            path,path_ids=cls._path(local,start,attach-{start},drawn)
-            a,b=faces[k].index(path[0]),faces[k].index(path[-1])
+        fragments=self._fragments(self.ids)
+        for fragment in fragments:
+            fragment.faces={0,1}
+        while fragments:
+            index=min(range(len(fragments)),key=lambda i:len(fragments[i].faces))
+            fragment=fragments.pop(index)
+            if not fragment.faces or len(fragment.attachments)<2:
+                return False
+            face_id=min(fragment.faces)
+            source=min(fragment.attachments)
+            path,path_ids=self._path(source,fragment.attachments-{source},fragment.edges)
+            face=faces[face_id]
+            a,b=face.index(path[0]),face.index(path[-1])
             if a>b:
                 a,b=b,a
                 path.reverse()
-            face=faces[k]
-            faces[k]=face[a:b+1]+path[-2:0:-1]
-            faces.append(face[b:]+face[:a+1]+path[1:-1])
-            drawn.update(path)
-            remaining.difference_update(path_ids)
+            left=face[a:b+1]+path[-2:0:-1]
+            right=face[b:]+face[:a+1]+path[1:-1]
+            new_id=len(faces)
+            faces[face_id]=left
+            faces.append(right)
+            left,right=set(left),set(right)
+
+            # Other fragments retain their choices except for the face that was split.
+            for other in fragments:
+                if face_id in other.faces:
+                    if not other.attachments<=left:
+                        other.faces.remove(face_id)
+                    if other.attachments<=right:
+                        other.faces.add(new_id)
+                    if not other.faces:
+                        return False
+
+            self.drawn.update(path)
+            self.used.update(path_ids)
+            if len(path_ids)==len(fragment.edges):
+                continue
+            # Only the chosen fragment can split, and its new pieces touch the new path.
+            for piece in self._fragments(sorted(fragment.edges)):
+                if piece.attachments<=left:
+                    piece.faces.add(face_id)
+                if piece.attachments<=right:
+                    piece.faces.add(new_id)
+                if not piece.faces or len(piece.attachments)<2:
+                    return False
+                fragments.append(piece)
         return True

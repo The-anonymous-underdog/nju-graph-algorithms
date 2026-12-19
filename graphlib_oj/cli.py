@@ -49,8 +49,19 @@ def disjoint_set(data):
     sets=DisjointSet(graph.n)
     for u,v in data.get('edges',()):
         sets.union(graph.vertex(u),graph.vertex(v))
-    return {'components':sets.count,'same':[sets.find(graph.vertex(u))==sets.find(graph.vertex(v))
-                                            for u,v in data.get('queries',())]}
+    answers=[]
+    for op,u,v in data.get('operations',()):
+        graph.vertex(u)
+        graph.vertex(v)
+        if op=='union' or type(op) is int and op==0:
+            sets.union(u,v)
+        elif op=='same' or type(op) is int and op==1:
+            answers.append(sets.find(u)==sets.find(v))
+        else:
+            raise ValueError('invalid disjoint-set operation')
+    for u,v in data.get('queries',()):
+        answers.append(sets.find(graph.vertex(u))==sets.find(graph.vertex(v)))
+    return {'components':sets.count,'same':answers}
 
 
 def pair_operations(pair,operations):
@@ -138,7 +149,11 @@ def components(data):
 
 
 def bipartite_coloring(data):
-    return Traversal(graph(data)).bipartite()
+    return Traversal(graph(data)).bipartite(data.get('method','bfs'))
+
+
+def bipartite_coloring_dfs(data):
+    return Traversal(graph(data)).bipartite('dfs')
 
 
 def toposort(data):
@@ -146,7 +161,7 @@ def toposort(data):
 
 
 def closure(data):
-    return Traversal(graph(data)).closure(data.get('method','bfs'))
+    return Traversal(graph(data)).closure(data.get('method','bfs'),data.get('queries'))
 
 
 def isometric(data):
@@ -154,7 +169,13 @@ def isometric(data):
 
 
 def lowlink(data):
-    return vars(Connectivity(graph(data)).lowlink())
+    return vars(Connectivity(graph(data)).lowlink(
+        include_dfs_orientation=data.get('include_dfs_orientation',False),
+        include_dfs_times=data.get('include_dfs_times',False)))
+
+
+def dfscv(data):
+    return Connectivity(graph(data)).dfscv()
 
 
 def strong_orientation(data):
@@ -187,7 +208,8 @@ def dary_dijkstra(data):
 
 
 def dary_all_pairs(data):
-    return ShortestPaths(graph(data)).dense_all_pairs(data.get('arity'))
+    return ShortestPaths(graph(data)).dense_all_pairs(data.get('arity'),
+                                                      reweight=data.get('reweight',False))
 
 
 def zero_one_bfs(data):
@@ -215,7 +237,11 @@ def floyd_warshall(data):
 
 
 def floyd_path(data):
-    return ShortestPaths(graph(data)).floyd_path(data['source'],data['target'])
+    solver=ShortestPaths(graph(data))
+    method=data.get('method','iterative')
+    if 'queries' in data:
+        return solver.floyd_paths(data['queries'],method)
+    return solver.floyd_paths([(data['source'],data['target'])],method)[0]
 
 
 def johnson(data):
@@ -237,7 +263,8 @@ def kruskal(data):
 
 def prim(data):
     solver=SpanningTrees(graph(data))
-    return vars(solver.prim(data.get('maximum',False),data.get('dense',False)))
+    return vars(solver.prim(data.get('maximum',False),data.get('dense',False),
+                            matrix=data.get('matrix',False)))
 
 
 def second_mst(data):
@@ -245,7 +272,7 @@ def second_mst(data):
 
 
 def query_tree(data):
-    return tree_queries(TreeIndex(graph(data)),data['queries'])
+    return tree_queries(TreeIndex(graph(data),data.get('root')),data['queries'])
 
 
 def bottleneck(data):
@@ -301,7 +328,8 @@ def ford_fulkerson(data):
 
 
 def min_cost_flow(data):
-    return vars(network(data).min_cost(data['s'],data['t'],data.get('limit')))
+    return vars(network(data).min_cost(data['s'],data['t'],data.get('limit'),
+                                      cycle_scope=data.get('cycle_scope','global')))
 
 
 def edge_connectivity(data):
@@ -314,6 +342,10 @@ def vertex_connectivity(data):
 
 def maximal_matching(data):
     return GraphSets(graph(data)).maximal_matching()
+
+
+def edge_dominating_set(data):
+    return GraphSets(graph(data)).edge_dominating_set()
 
 
 def vertex_cover_approx(data):
@@ -386,72 +418,88 @@ def postman_mixed(data):
 
 
 COMMANDS={
-    'disjoint-set':disjoint_set,
+    # 3-1
     'graph-ops':graph_operations,
-    'graph-pair':graph_pair_operations,
-    'bfs':bfs,
+    # 3-2
     'dfs':dfs,
     'components':components,
-    'bipartite':bipartite_coloring,
-    'toposort':toposort,
-    'closure':closure,
-    'isometric':isometric,
     'lowlink':lowlink,
-    'strong-orientation':strong_orientation,
-    'scc':scc,
-    '2sat':two_sat,
+    'dfscv':dfscv,
+    'bfs':bfs,
+    # 3-3
+    'bipartite':bipartite_coloring,
+    'bipartite-coloring':bipartite_coloring_dfs,
     'euler':euler,
-    'dijkstra':dijkstra,
-    'dary-dijkstra':dary_dijkstra,
-    'dary-all-pairs':dary_all_pairs,
-    'zero-one-bfs':zero_one_bfs,
-    'dial':dial,
+    # 3-4
+    'vertex-connectivity':vertex_connectivity,
+    'edge-connectivity':edge_connectivity,
+    # 3-5
+    'kuhn':kuhn,
+    'hopcroft-karp':hopcroft_karp,
+    'blossom':blossom,
+    # 3-6
     'bellman-ford':bellman_ford,
+    'toposort':toposort,
     'dag-shortest':dag_shortest,
+    'dijkstra':dijkstra,
+    'difference-constraints':difference_constraints,
+    # 3-7
+    'min-plus-apsp':min_plus_apsp,
     'floyd-warshall':floyd_warshall,
     'floyd-path':floyd_path,
+    'closure':closure,
     'johnson':johnson,
-    'min-plus-apsp':min_plus_apsp,
-    'difference-constraints':difference_constraints,
-    'kruskal':kruskal,
+    'dary-dijkstra':dary_dijkstra,
+    'dary-all-pairs':dary_all_pairs,
+    # 3-8
     'prim':prim,
-    'second-mst':second_mst,
-    'tree-queries':query_tree,
-    'mst-bottleneck':bottleneck,
-    'hopcroft-karp':hopcroft_karp,
-    'kuhn':kuhn,
+    'kruskal':kruskal,
+    'postman-undirected':postman_undirected,
+    # 3-9
+    'tsp-nearest':tsp_nearest,
+    'christofides':christofides,
+    'strong-orientation':strong_orientation,
+    'scc':scc,
+    # 3-10
+    'ford-fulkerson':ford_fulkerson,
+    # 3-11
+    'maximal-matching':maximal_matching,
+    'minimum-edge-cover':minimum_edge_cover,
+    'edge-dominating-set':edge_dominating_set,
+    'bipartite-edge-cover':bipartite_edge_cover,
     'bipartite-cover':bipartite_cover,
     'bipartite-independent':bipartite_independent,
-    'bipartite-edge-cover':bipartite_edge_cover,
-    'hungarian':hungarian,
-    'blossom':blossom,
-    'weighted-perfect-matching':weighted_perfect_matching,
-    'minimum-edge-cover':minimum_edge_cover,
-    'dinic':dinic,
-    'edmonds-karp':edmonds_karp,
-    'ford-fulkerson':ford_fulkerson,
-    'min-cost-flow':min_cost_flow,
-    'edge-connectivity':edge_connectivity,
-    'vertex-connectivity':vertex_connectivity,
-    'maximal-matching':maximal_matching,
-    'edge-dominating-set':maximal_matching,
     'vertex-cover-2approx':vertex_cover_approx,
     'greedy-independent':greedy_independent,
-    'dominating-set-greedy':dominating_set_greedy,
     'dominating-set-textbook':dominating_set_textbook,
-    'vertex-coloring':vertex_coloring,
+    # 3-12
     'misra-gries':misra_gries,
     'dcec':dcec,
-    'bipartite-edge-coloring':bipartite_edge_coloring,
+    'vertex-coloring':vertex_coloring,
+    # 3-13
     'planarity-dmp':planarity_dmp,
+    # Extensions
+    'graph-pair':graph_pair_operations,
+    'isometric':isometric,
+    'disjoint-set':disjoint_set,
+    'tree-queries':query_tree,
+    'mst-bottleneck':bottleneck,
+    'second-mst':second_mst,
+    '2sat':two_sat,
+    'zero-one-bfs':zero_one_bfs,
+    'dial':dial,
+    'hungarian':hungarian,
+    'weighted-perfect-matching':weighted_perfect_matching,
+    'edmonds-karp':edmonds_karp,
+    'dinic':dinic,
+    'min-cost-flow':min_cost_flow,
+    'dominating-set-greedy':dominating_set_greedy,
+    'bipartite-edge-coloring':bipartite_edge_coloring,
     'planarity-lr':planarity_lr,
-    'tsp-nearest':tsp_nearest,
     'tsp-double-tree':tsp_double_tree,
-    'christofides':christofides,
     'held-karp':held_karp,
-    'postman-undirected':postman_undirected,
     'postman-directed':postman_directed,
-    'postman-mixed':postman_mixed
+    'postman-mixed':postman_mixed,
 }
 
 
@@ -474,6 +522,16 @@ def run(name,data):
     return normalize(command(data))
 
 
+def algorithm_name(value):
+    if value in COMMANDS:
+        return value
+    if value.isascii() and value.isdecimal() and len(value)<=2:
+        number=int(value)
+        if 1<=number<=len(COMMANDS):
+            return list(COMMANDS)[number-1]
+    raise argparse.ArgumentTypeError(f'unknown algorithm: {value!r}. Use list --numbered to see available IDs.')
+
+
 def examples():
     return json.loads(Path(__file__).with_name('examples.json').read_text(encoding='utf-8'))
 
@@ -481,17 +539,19 @@ def examples():
 def main(argv=None):
     parser=argparse.ArgumentParser(description='NJU graph algorithm library')
     sub=parser.add_subparsers(dest='command',required=True)
-    sub.add_parser('list',help='list algorithm IDs')
+    listing=sub.add_parser('list',help='list algorithm IDs in course order')
+    listing.add_argument('--numbered',action='store_true',help='show the number before each ID')
     solver=sub.add_parser('run',help='run one algorithm with a JSON object')
-    solver.add_argument('algorithm',choices=sorted(COMMANDS))
+    solver.add_argument('algorithm',type=algorithm_name,metavar='ID_OR_NUMBER')
     solver.add_argument('input',nargs='?',default='-',help='UTF-8 JSON path, or - for stdin')
     demo=sub.add_parser('example',help='print a runnable JSON input for the algorithm')
-    demo.add_argument('algorithm',choices=sorted(COMMANDS))
+    demo.add_argument('algorithm',type=algorithm_name,metavar='ID_OR_NUMBER')
     sub.add_parser('check',help='run all bundled example cases and check their expected results')
     args=parser.parse_args(argv)
     try:
         if args.command=='list':
-            print('\n'.join(sorted(COMMANDS)))
+            for number,name in enumerate(COMMANDS,1):
+                print(f'{number:02d} {name}' if args.numbered else name)
             return 0
         if args.command=='example':
             print(json.dumps(examples()[args.algorithm]['input'],ensure_ascii=True,indent=2))
@@ -500,12 +560,24 @@ def main(argv=None):
             cases=examples()
             if set(cases)!=set(COMMANDS):
                 raise ValueError('example coverage differs from the algorithm registry')
-            for name,case in cases.items():
-                value=run(name,case['input'])
-                if value!=case['expected']:
-                    print(f'{name}: expected {case["expected"]!r}, got {value!r}',file=sys.stderr)
-                    return 1
+            variants=0
+            for name in COMMANDS:
+                case=cases[name]
+                alternatives=case.get('variants',[])
+                variants+=len(alternatives)
+                for number,sample in enumerate([case]+alternatives,1):
+                    try:
+                        actual={'expected':run(name,sample['input'])}
+                    except (TypeError,ValueError) as error:
+                        actual={'error':str(error)}
+                    expected={key:sample[key] for key in ('expected','error') if key in sample}
+                    if actual!=expected:
+                        print(f'{name} case {number}: expected {expected!r}, got {actual!r}',
+                              file=sys.stderr)
+                        return 1
             print(f'PASS {len(cases)} algorithm examples')
+            if variants:
+                print(f'PASS {variants} additional variant examples')
             return 0
         if args.input=='-':
             data=json.load(sys.stdin)
@@ -513,6 +585,6 @@ def main(argv=None):
             data=json.loads(Path(args.input).read_text(encoding='utf-8-sig'))
         print(json.dumps(run(args.algorithm,data),ensure_ascii=True,allow_nan=False))
         return 0
-    except (KeyError,ValueError,TypeError,OSError,ImportError) as error:
+    except (KeyError,ValueError,TypeError,OverflowError,OSError,ImportError) as error:
         print(f'error: {error}',file=sys.stderr)
         return 2

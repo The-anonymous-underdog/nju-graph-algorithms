@@ -88,7 +88,9 @@ class Traversal:
         groups,_=Traversal(g)._forest(range(g.n))
         return groups
 
-    def bipartite(self):
+    def bipartite(self,method='bfs'):
+        if method not in ('bfs','dfs'):
+            raise ValueError('coloring method must be bfs or dfs')
         g=self.graph
         g.require(False)
         color=[None]*g.n
@@ -96,13 +98,14 @@ class Traversal:
             if color[root] is not None:
                 continue
             color[root]=0
-            queue=deque([root])
-            while queue:
-                u=queue.popleft()
+            pending=deque([root])
+            take=pending.popleft if method=='bfs' else pending.pop
+            while pending:
+                u=take()
                 for v,_,_ in g.neighbors(u):
                     if color[v] is None:
                         color[v]=1-color[u]
-                        queue.append(v)
+                        pending.append(v)
                     elif color[v]==color[u]:
                         return None
         return color
@@ -135,14 +138,57 @@ class Traversal:
             raise ValueError('graph has a directed cycle')
         return order
 
-    def closure(self,method='bfs'):
+    def _warshall(self):
+        g=self.graph
+        masks=[1<<u for u in range(g.n)]
+        for u,v,_,_ in g.arcs():
+            masks[u]|=1<<v
+        for k in range(g.n):
+            bit=1<<k
+            through=masks[k]
+            for u in range(g.n):
+                if masks[u]&bit:
+                    masks[u]|=through
+        return masks
+
+    def closure(self,method='bfs',queries=None):
+        g=self.graph
+        if method=='warshall':
+            masks=self._warshall()
+            if queries is not None:
+                return [bool(masks[g.vertex(u)]&(1<<g.vertex(v))) for u,v in queries]
+            return [[v for v in range(g.n) if mask>>v&1] for mask in masks]
+        if queries is not None:
+            pairs=[(g.vertex(u),g.vertex(v)) for u,v in queries]
+            if method in ('bfs','dfs'):
+                targets={}
+                for u,v in pairs:
+                    targets.setdefault(u,set()).add(v)
+                for u,wanted in targets.items():
+                    reached=self.bfs(u).order if method=='bfs' else self.dfs(u)['order']
+                    targets[u]=wanted.intersection(reached)
+                return [v in targets[u] for u,v in pairs]
+            masks=self._closure_masks(method)
+            return [bool(masks[u]&(1<<v)) for u,v in pairs]
+        if method=='bfs':
+            return [sorted(self.bfs(u).order) for u in range(g.n)]
+        if method=='dfs':
+            return [sorted(self.dfs(u)['order']) for u in range(g.n)]
+        masks=self._closure_masks(method)
+        rows={}
+        for mask in masks:
+            if mask not in rows:
+                rows[mask]=[v for v in range(g.n) if mask>>v&1]
+        return [rows[mask].copy() for mask in masks]
+
+    def _closure_masks(self,method):
         g=self.graph
         if method=='dag':
             masks=[1<<u for u in range(g.n)]
             for u in reversed(self.topological()):
                 for v,_,_ in g.neighbors(u):
                     masks[u]|=masks[v]
-            return [[v for v in range(g.n) if mask>>v&1] for mask in masks]
+            return masks
         if method=='scc':
             groups=Connectivity(g).scc()
             component=[0]*g.n
@@ -156,13 +202,8 @@ class Traversal:
                 for u in group:
                     for v,_,_ in g.neighbors(u):
                         masks[i]|=masks[component[v]]
-            rows=[[v for v in range(g.n) if mask>>v&1] for mask in masks]
-            return [rows[component[u]].copy() for u in range(g.n)]
-        if method=='bfs':
-            return [sorted(self.bfs(u).order) for u in range(g.n)]
-        if method=='dfs':
-            return [sorted(self.dfs(u)['order']) for u in range(g.n)]
-        raise ValueError('method must be bfs, dfs, dag or scc')
+            return [masks[i] for i in component]
+        raise ValueError('method must be bfs, dfs, dag, scc or warshall')
 
     def isometric(self,vertices):
         g=self.graph
@@ -187,7 +228,13 @@ class LowLinkResult:
 
 
 class Connectivity(Traversal):
-    def lowlink(self):
+    def dfscv(self):
+        """Return cut vertices, bridge IDs and one-based DFS timestamps."""
+        result=self.lowlink(include_dfs_times=True)
+        return {'articulation':result.articulation,'bridges':result.bridges,
+                'dfn':result.dfn,'low':result.low}
+
+    def lowlink(self,*,include_dfs_orientation=False,include_dfs_times=False):
         g=self.graph
         g.require(False)
         edges=g.edges
@@ -259,8 +306,14 @@ class Connectivity(Traversal):
                     edge_stack.append(eid)
                     low[u]=min(low[u],entered[v])
         groups,_=self._forest(range(g.n),set(bridges))
-        return LowLinkResult(sorted(cuts),sorted(bridges),blocks,block_edges,groups,
+        result=LowLinkResult(sorted(cuts),sorted(bridges),blocks,block_edges,groups,
                              orientation if roots<=1 and not bridges else None)
+        if include_dfs_orientation:
+            result.dfs_orientation=orientation
+        if include_dfs_times:
+            result.dfn=[time+1 for time in entered]
+            result.low=[time+1 for time in low]
+        return result
 
     def scc(self,method='tarjan'):
         g=self.graph

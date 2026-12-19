@@ -1,6 +1,6 @@
 from heapq import heappop,heappush
 
-from .model import DisjointSet,Graph
+from .model import DisjointSet,Graph,unscale_weight
 
 
 class Forest:
@@ -17,6 +17,12 @@ class SpanningTrees:
 
     def kruskal(self,maximum=False,buckets=False):
         g=self.graph
+        if not buckets:
+            scaled,scale=g.integer_weights()
+            if scaled is not g:
+                result=SpanningTrees(scaled).kruskal(maximum)
+                result.weight=unscale_weight(result.weight,scale)
+                return result
         edges=g.edges
         if buckets:
             if any(type(e.weight) is not int or not 0<=e.weight<=1_000_000 for e in edges):
@@ -38,7 +44,14 @@ class SpanningTrees:
         result.components=sets.count
         return result
 
-    def prim(self,maximum=False,dense=False):
+    def prim(self,maximum=False,dense=False,*,matrix=False):
+        graph,scale=self.graph.integer_weights()
+        if graph is not self.graph:
+            result=SpanningTrees(graph).prim(maximum,dense,matrix=matrix)
+            result.weight=unscale_weight(result.weight,scale)
+            return result
+        if matrix:
+            return self._dense_prim(maximum,matrix=True)
         if dense:
             return self._dense_prim(maximum)
         g=self.graph
@@ -63,9 +76,17 @@ class SpanningTrees:
                         heappush(queue,(sign*cost,edge_id,v))
         return answer
 
-    def _dense_prim(self,maximum):
+    def _dense_prim(self,maximum,matrix=False):
         g=self.graph
         sign=-1 if maximum else 1
+        rows=None
+        if matrix:
+            rows=[[None]*g.n for _ in range(g.n)]
+            for e in g.edges:
+                candidate=(sign*e.weight,e.id)
+                old=rows[e.u][e.v]
+                if old is None or candidate<old:
+                    rows[e.u][e.v]=rows[e.v][e.u]=candidate
         answer=Forest(0,[],0)
         seen=[False]*g.n
         best=[None]*g.n
@@ -86,14 +107,21 @@ class SpanningTrees:
                 if eid>=0:
                     answer.weight+=sign*w
                     answer.edges.append(eid)
-                for v,cost,edge_id in g.neighbors(u):
-                    candidate=(sign*cost,edge_id)
-                    if not seen[v] and (best[v] is None or candidate<best[v]):
+                if rows is None:
+                    candidates=((v,(sign*cost,eid)) for v,cost,eid in g.neighbors(u))
+                else:
+                    candidates=enumerate(rows[u])
+                for v,candidate in candidates:
+                    if candidate is not None and not seen[v] and (best[v] is None or candidate<best[v]):
                         best[v]=candidate
         return answer
 
     def second(self,strict=False):
         g=self.graph
+        scaled,scale=g.integer_weights()
+        if scaled is not g:
+            result=SpanningTrees(scaled).second(strict)
+            return {key:unscale_weight(w,scale) if w is not None else None for key,w in result.items()}
         mst=self.kruskal()
         if mst.components>1:
             raise ValueError('second tree requires a connected graph')
@@ -116,7 +144,7 @@ class SpanningTrees:
 class TreeIndex:
     """Binary lifting in a forest, with the two largest distinct path weights."""
 
-    def __init__(self,graph):
+    def __init__(self,graph,root=None):
         graph.require(False)
         n=graph.n
         sets=DisjointSet(n)
@@ -128,18 +156,23 @@ class TreeIndex:
         self.root=[-1]*n
         parents=list(range(n))
         weights=[()]*n
-        for root in range(n):
-            if self.depth[root]>=0:
+        roots=list(range(n))
+        if root is not None:
+            graph.vertex(root)
+            roots.remove(root)
+            roots.insert(0,root)
+        for start in roots:
+            if self.depth[start]>=0:
                 continue
-            self.depth[root]=0
-            self.root[root]=root
-            stack=[root]
+            self.depth[start]=0
+            self.root[start]=start
+            stack=[start]
             while stack:
                 u=stack.pop()
                 for v,w,_ in graph.neighbors(u):
                     if self.depth[v]<0:
                         self.depth[v]=self.depth[u]+1
-                        self.root[v]=root
+                        self.root[v]=start
                         parents[v]=u
                         weights[v]=(w,)
                         stack.append(v)

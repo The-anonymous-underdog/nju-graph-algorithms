@@ -2,7 +2,7 @@ from collections import deque
 from heapq import heappop,heappush
 from math import inf
 
-from .model import Graph,integer
+from .model import Graph,integer,unscale_weight
 from .traversal import Traversal
 
 
@@ -93,6 +93,16 @@ class ShortestPaths:
         result.distance[source]=0
         return result
 
+    def _integer_graph(self):
+        graph,scale=self.graph.integer_weights()
+        return self if graph is self.graph else ShortestPaths(graph),scale
+
+    @staticmethod
+    def _unscale(result,scale):
+        if scale!=1:
+            result.distance=[unscale_weight(d,scale) for d in result.distance]
+        return result
+
     @staticmethod
     def _relax(result,u,v,w,eid):
         if result.distance[u]==inf:
@@ -115,20 +125,20 @@ class ShortestPaths:
                 continue
             for v,w,eid in self.graph.neighbors(u):
                 if potential is not None:
-                    reduced=w+potential[u]-potential[v]
-                    # Roundoff can make a mathematically zero reduced cost slightly negative.
-                    w=max(0,reduced)
+                    w+=potential[u]-potential[v]
                 if self._relax(result,u,v,w,eid):
                     heappush(queue,(dist[v],v))
         return result
 
-    def _dary_dijkstra(self,source,arity):
+    def _dary_dijkstra(self,source,arity,potential=None):
         result=self._start(source)
         heap=DaryHeap(result.distance,arity)
         heap.decrease(source)
         while heap:
             u=heap.pop()
             for v,w,eid in self.graph.neighbors(u):
+                if potential is not None:
+                    w+=potential[u]-potential[v]
                 if self._relax(result,u,v,w,eid):
                     heap.decrease(v)
         return result
@@ -150,6 +160,9 @@ class ShortestPaths:
         return result
 
     def dijkstra(self,source,mode='heap',arity=None):
+        solver,scale=self._integer_graph()
+        if solver is not self:
+            return self._unscale(solver.dijkstra(source,mode,arity),scale)
         if any(e.weight<0 for e in self.graph.edges):
             raise ValueError('Dijkstra requires nonnegative edge weights')
         if mode=='heap':
@@ -162,13 +175,19 @@ class ShortestPaths:
             return self._dary_dijkstra(source,arity)
         raise ValueError('Dijkstra mode must be heap, dense or dary')
 
-    def dense_all_pairs(self,arity=None):
+    def dense_all_pairs(self,arity=None,*,reweight=False):
+        solver,scale=self._integer_graph()
+        if solver is not self:
+            rows=solver.dense_all_pairs(arity,reweight=reweight)
+            return [[unscale_weight(d,scale) for d in row] for row in rows]
         g=self.graph
-        if any(e.weight<0 for e in g.edges):
-            raise ValueError('d-ary Dijkstra requires nonnegative edge weights')
         if arity is None:
             arity=max(2,len(g.edges)//max(1,g.n))
         integer(arity,'heap arity',2)
+        if reweight:
+            return self.johnson(arity=arity)
+        if any(e.weight<0 for e in g.edges):
+            raise ValueError('d-ary Dijkstra requires nonnegative edge weights')
         return [self._dary_dijkstra(u,arity).distance for u in range(g.n)]
 
     def zero_one(self,source):
@@ -181,7 +200,7 @@ class ShortestPaths:
             if d!=result.distance[u]:
                 continue
             for v,w,eid in self.graph.neighbors(u):
-                if self._relax(result,u,v,w,eid):
+                if self._relax(result,u,v,int(w),eid):
                     insert=queue.append if w else queue.appendleft
                     insert((result.distance[v],v))
         return result
@@ -228,9 +247,15 @@ class ShortestPaths:
         return result
 
     def bellman_ford(self,source):
+        solver,scale=self._integer_graph()
+        if solver is not self:
+            return self._unscale(solver.bellman_ford(source),scale)
         return self._bellman(self._start(source))
 
     def dag(self,source):
+        solver,scale=self._integer_graph()
+        if solver is not self:
+            return self._unscale(solver.dag(source),scale)
         result=self._start(source)
         for u in Traversal(self.graph).topological():
             for v,w,eid in self.graph.neighbors(u):
@@ -238,6 +263,11 @@ class ShortestPaths:
         return result
 
     def floyd_warshall(self):
+        solver,scale=self._integer_graph()
+        if solver is not self:
+            result=solver.floyd_warshall()
+            result['distance']=[[unscale_weight(d,scale) for d in row] for row in result['distance']]
+            return result
         n=self.graph.n
         distance=[[inf]*n for _ in range(n)]
         nxt=[[None]*n for _ in range(n)]
@@ -248,36 +278,66 @@ class ShortestPaths:
             if w<distance[u][v]:
                 distance[u][v]=w
                 nxt[u][v]=v
+        reachable=[{v for v,d in enumerate(row) if d!=inf} for row in distance]
         for k,row_k in enumerate(distance):
             for u,row_u in enumerate(distance):
                 if row_u[k]==inf:
                     continue
                 via=row_u[k]
-                for v,tail in enumerate(row_k):
-                    if tail==inf:
-                        continue
-                    alt=via+tail
+                for v in reachable[k]:
+                    alt=via+row_k[v]
                     if alt<row_u[v]:
                         row_u[v]=alt
                         nxt[u][v]=nxt[u][k]
+                        reachable[u].add(v)
+            if row_k[k]<0:
+                raise NegativeCycleError('graph contains a negative cycle')
         if any(distance[u][u]<0 for u in range(n)):
             raise NegativeCycleError('graph contains a negative cycle')
         return {'distance':distance,'next':nxt}
 
     def floyd_path(self,source,target):
+        return self.floyd_paths([(source,target)])[0]
+
+    def floyd_paths(self,queries,method='iterative'):
+        if method not in ('iterative','recursive'):
+            raise ValueError('path method must be iterative or recursive')
         g=self.graph
-        g.vertex(source)
-        g.vertex(target)
+        queries=[(g.vertex(s),g.vertex(t)) for s,t in queries]
+        if not queries:
+            return []
         result=self.floyd_warshall()
         nxt=result['next']
-        if nxt[source][target] is None:
-            return {'distance':inf,'vertices':None}
-        path=[source]
-        while path[-1]!=target:
-            path.append(nxt[path[-1]][target])
-        return {'distance':result['distance'][source][target],'vertices':path}
+
+        def append_recursive(u,t,path,remaining):
+            if u==t:
+                return u
+            if not remaining:
+                return u
+            v=nxt[u][t]
+            path.append(v)
+            return append_recursive(v,t,path,remaining-1)
+
+        answers=[]
+        for s,t in queries:
+            path=None
+            if nxt[s][t] is not None:
+                if method=='recursive':
+                    path=[s]
+                    u=s
+                    while u!=t:
+                        u=append_recursive(u,t,path,128)
+                else:
+                    path=[s]
+                    while path[-1]!=t:
+                        path.append(nxt[path[-1]][t])
+            answers.append({'distance':result['distance'][s][t],'vertices':path})
+        return answers
 
     def min_plus(self):
+        solver,scale=self._integer_graph()
+        if solver is not self:
+            return [[unscale_weight(d,scale) for d in row] for row in solver.min_plus()]
         n=self.graph.n
         distance=[[0 if u==v else inf for v in range(n)] for u in range(n)]
         for u,v,w,_ in self.graph.arcs():
@@ -299,12 +359,20 @@ class ShortestPaths:
             raise NegativeCycleError('graph contains a negative cycle')
         return distance
 
-    def johnson(self):
+    def johnson(self,*,arity=None):
+        solver,scale=self._integer_graph()
+        if solver is not self:
+            return [[unscale_weight(d,scale) for d in row] for row in solver.johnson(arity=arity)]
+        if arity is not None:
+            integer(arity,'heap arity',2)
         n=self.graph.n
         h=self._bellman(PathResult([0]*n,[None]*n,[None]*n)).distance
         distance=[]
         for u in range(n):
-            row=self._heap_dijkstra(u,potential=h).distance
+            if arity is None:
+                row=self._heap_dijkstra(u,potential=h).distance
+            else:
+                row=self._dary_dijkstra(u,arity,potential=h).distance
             distance.append([d-h[u]+h[v] if d!=inf else inf for v,d in enumerate(row)])
         return distance
 
@@ -313,12 +381,13 @@ class DifferenceConstraints:
     """Solve x[v] - x[u] <= bound over all constraints."""
 
     def __init__(self,n,constraints=()):
-        self.graph=Graph(n,constraints,directed=True)
+        self.graph=Graph(n,((u,v,bound) for u,v,bound in constraints),directed=True)
 
     def solve(self):
         n=self.graph.n
         result=PathResult([0]*n,[None]*n,[None]*n)
+        solver,scale=ShortestPaths(self.graph)._integer_graph()
         try:
-            return ShortestPaths(self.graph)._bellman(result).distance
+            return ShortestPaths._unscale(solver._bellman(result),scale).distance
         except NegativeCycleError:
             return None

@@ -1,7 +1,8 @@
 from collections import deque
+from heapq import heappop,heappush
 from math import inf
 
-from .model import integer,weight
+from .model import integer,integer_weights,unscale_weight,weight
 from .weighted_blossom import WeightedBlossom
 
 
@@ -144,10 +145,30 @@ class BipartiteGraph:
             degree[v]+=1
         bound=max(degree,default=0)
         table=[{} for _ in degree]
-        colors=[]
+        # An endpoint of the next uncolored edge has a free color in this range.
+        missing=[list(range(d)) for d in degree]
+        queued=[set(row) for row in missing]
+        colored={}
+
+        def free(u):
+            queue=missing[u]
+            while queue[0] in table[u]:
+                queued[u].remove(heappop(queue))
+            return queue[0]
+
+        def release(u,c):
+            del table[u][c]
+            if c<degree[u] and c not in queued[u]:
+                queued[u].add(c)
+                heappush(missing[u],c)
+
+        def paint(u,v,c):
+            table[u][c]=v
+            table[v][c]=u
+            colored[min(u,v),max(u,v)]=c
+
         for u,v in edges:
-            a=next(c for c in range(bound) if c not in table[u])
-            b=next(c for c in range(bound) if c not in table[v])
+            a,b=free(u),free(v)
             if a!=b:
                 path=[]
                 x,c=u,b
@@ -156,16 +177,13 @@ class BipartiteGraph:
                     path.append((x,y,c))
                     x,c=y,(a if c==b else b)
                 for x,y,c in path:
-                    del table[x][c]
-                    del table[y][c]
+                    release(x,c)
+                    release(y,c)
                 for x,y,c in path:
                     new=a if c==b else b
-                    table[x][new]=y
-                    table[y][new]=x
-            table[u][b]=v
-            table[v][b]=u
-        for u,v in edges:
-            colors.append(next(c for c,x in table[u].items() if x==v))
+                    paint(x,y,new)
+            paint(u,v,b)
+        colors=[colored[u,v] for u,v in edges]
         return {'count':bound,'edges':[(u,v-self.left) for u,v in edges],'colors':colors}
 
 
@@ -185,6 +203,11 @@ class Assignment:
     def solve(self,maximum=False):
         a=self.matrix
         n,m=len(a),self.m
+        if any(type(w) is float for row in a for w in row):
+            weights,scale=integer_weights(w for row in a for w in row)
+            result=Assignment([weights[i*m:(i+1)*m] for i in range(n)]).solve(maximum)
+            result['weight']=unscale_weight(result['weight'],scale)
+            return result
         sign=-1 if maximum else 1
         left=[0]*(n+1)
         right=[0]*(m+1)
@@ -305,14 +328,20 @@ class GeneralMatching:
         for u in range(self.graph.n):
             if u in used:
                 continue
-            v=next((v for v,_,_ in self.graph.neighbors(u) if v!=u),None)
+            v=next((v for v,_,_ in self.graph.neighbors(u)),None)
             if v is None:
                 return None
             pairs.append(tuple(sorted((u,v))))
         return sorted(pairs)
 
     def perfect_min_weight(self):
-        n=self.graph.n
+        graph,scale=self.graph.integer_weights()
+        if graph is not self.graph:
+            result=GeneralMatching(graph).perfect_min_weight()
+            if result is not None:
+                result['weight']=unscale_weight(result['weight'],scale)
+            return result
+        n=graph.n
         if n%2:
             return None
         cost={}
@@ -324,15 +353,12 @@ class GeneralMatching:
         if n<=16:
             pairs=self._perfect_dp(n,cost)
         else:
-            ratios={pair:w.as_integer_ratio() for pair,w in cost.items()}
-            scale=max((b for a,b in ratios.values()),default=1)
-            scaled={pair:a*(scale//b) for pair,(a,b) in ratios.items()}
-            if not scaled:
+            if not cost:
                 return None
-            low,high=min(scaled.values()),max(scaled.values())
+            low,high=min(cost.values()),max(cost.values())
             # The bonus makes every extra matched pair more valuable than any weight improvement.
             bonus=(n//2)*(high-low)+1
-            edges=[(u,v,bonus+high-w) for (u,v),w in scaled.items()]
+            edges=[(u,v,bonus+high-w) for (u,v),w in cost.items()]
             pairs=WeightedBlossom(n,edges).solve()
         if pairs is None or 2*len(pairs)!=n:
             return None
